@@ -91,7 +91,7 @@ const SUPABASE_KEY =
 
 const panel = document.createElement("section");
 panel.innerHTML = `
-<h2>🏀 Мировой баскетбол</h2>
+<input type="date" id="gameDate">
 <button id="loadNBA">Загрузить матчи</button>
 <div id="nbaGames"></div>
 `;
@@ -103,7 +103,7 @@ async function loadNBA() {
 
   try {
    const response = await fetch(
-    SUPABASE_URL + "/functions/v1/quick-endpoint",
+    SUPABASE_URL + "/functions/v1/quick-endpoint?date=" + document.getElementById("gameDate").value,
       {
         headers: {
           apikey: SUPABASE_KEY
