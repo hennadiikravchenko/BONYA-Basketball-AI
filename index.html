@@ -1,0 +1,87 @@
+
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BONYA Basketball AI</title>
+<style>
+*{box-sizing:border-box}
+body{background:#080e19;color:white;font-family:Arial;margin:0;padding:20px}
+main{max-width:850px;margin:auto}
+h1{color:#ffad32}
+section{background:#142033;padding:20px;border-radius:15px;margin:15px 0}
+input,button{width:100%;padding:14px;margin:7px 0;border:0;border-radius:8px;font-size:16px}
+input{background:#24344c;color:white}
+button{background:#ffad32;color:black;font-weight:bold;cursor:pointer}
+#result{line-height:1.8;color:#68e5a0}
+small{color:#aab8cc}
+</style>
+</head>
+<body>
+<main>
+<h1>🏀 BONYA Basketball AI</h1>
+<p>Баскетбольная аналитическая система</p>
+<section>
+<h2>Анализ матча</h2>
+<input id="a" placeholder="Команда 1">
+<input id="b" placeholder="Команда 2">
+<input id="as" type="number" placeholder="Команда 1 — средние набранные очки">
+<input id="ad" type="number" placeholder="Команда 1 — средние пропущенные очки">
+<input id="bs" type="number" placeholder="Команда 2 — средние набранные очки">
+<input id="bd" type="number" placeholder="Команда 2 — средние пропущенные очки">
+<input id="line" type="number" step="0.5" placeholder="Тотал букмекера">
+<button onclick="analyse()">АНАЛИЗИРОВАТЬ</button>
+<div id="result"></div>
+</section>
+<section>
+<h2>История прогнозов</h2>
+<div id="history"></div>
+<button onclick="localStorage.removeItem('bonya');show()">Очистить историю</button>
+</section>
+<small>Экспериментальная статистическая модель. Данные вводятся вручную. Не гарантия результата.</small>
+</main>
+<script>
+const el=id=>document.getElementById(id);
+function analyse(){
+let a=el('a').value.trim();
+let b=el('b').value.trim();
+let ids=['as','ad','bs','bd','line'];
+let v=ids.map(id=>Number(el(id).value));
+if(!a||!b||ids.some(id=>!el(id).value)||v.some(n=>!Number.isFinite(n)||n<=0)){
+el('result').textContent='Заполните все поля корректно.';
+return;
+}
+let [as,ad,bs,bd,line]=v;
+let p1=(as+bd)/2;
+let p2=(bs+ad)/2;
+let total=p1+p2;
+let diff=total-line;
+let direction=diff>0?'ТБ':diff<0?'ТМ':'Равный тотал';
+let msg=a+' — '+b+
+'\nПрогноз счёта: '+p1.toFixed(1)+' : '+p2.toFixed(1)+
+'\nРасчётный тотал: '+total.toFixed(1)+
+'\nЛиния: '+line+
+'\nРазница: '+diff.toFixed(1)+
+'\nНаправление модели: '+direction;
+el('result').style.whiteSpace='pre-line';
+el('result').textContent=msg;
+let h=JSON.parse(localStorage.getItem('bonya')||'[]');
+h.unshift(new Date().toLocaleString()+'\n'+msg);
+localStorage.setItem('bonya',JSON.stringify(h.slice(0,100)));
+show();
+}
+function show(){
+el('history').replaceChildren();
+let h=JSON.parse(localStorage.getItem('bonya')||'[]');
+h.forEach(t=>{
+let p=document.createElement('p');
+p.style.whiteSpace='pre-line';
+p.textContent=t;
+el('history').appendChild(p);
+});
+}
+show();
+</script>
+</body>
+</html>
