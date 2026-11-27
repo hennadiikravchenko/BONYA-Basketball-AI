@@ -91,7 +91,7 @@ const SUPABASE_KEY =
 
 const panel = document.createElement("section");
 panel.innerHTML = `
-<h2>🏀 Матчи NBA</h2>
+<h2>🏀 Мировой баскетбол</h2>
 <button id="loadNBA">Загрузить матчи</button>
 <div id="nbaGames"></div>
 `;
@@ -121,9 +121,10 @@ async function loadNBA() {
     for (const game of data.games || []) {
       const p = document.createElement("p");
       p.textContent =
-        game.home_team.full_name + " — " +
-        game.visitor_team.full_name +
-        " | " + game.status;
+  game.country + " | " + game.league + " | " +
+  game.home_team.full_name + " — " +
+  game.visitor_team.full_name + " | " +
+  game.status;
       box.appendChild(p);
     }
 
