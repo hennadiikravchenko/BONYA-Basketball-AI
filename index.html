@@ -81,6 +81,63 @@ p.textContent=t;
 el('history').appendChild(p);
 });
 }
+<script>
+const SUPABASE_URL =
+"https://gsgjktphlucfcqqubitl.supabase.co";
+
+const SUPABASE_KEY =
+"sb_publishable_kIFZ8j18CUt1MIURPpsfGQ_WJAhfrFS";
+
+const panel = document.createElement("section");
+panel.innerHTML = `
+<h2>🏀 Матчи NBA</h2>
+<button id="loadNBA">Загрузить матчи</button>
+<div id="nbaGames"></div>
+`;
+document.querySelector("main").prepend(panel);
+
+async function loadNBA() {
+  const box = document.getElementById("nbaGames");
+  box.textContent = "Загрузка матчей...";
+
+  try {
+    const response = await fetch(
+      SUPABASE_URL + "/functions/v1/basketball-data",
+      {
+        headers: {
+          apikey: SUPABASE_KEY
+        }
+      }
+    );
+
+    if (!response.ok) {
+      throw new Error("HTTP " + response.status);
+    }
+
+    const data = await response.json();
+    box.replaceChildren();
+
+    for (const game of data.games || []) {
+      const p = document.createElement("p");
+      p.textContent =
+        game.home_team.full_name + " — " +
+        game.visitor_team.full_name +
+        " | " + game.status;
+      box.appendChild(p);
+    }
+
+    if (!data.games?.length) {
+      box.textContent = "На сегодня матчей нет.";
+    }
+  } catch (e) {
+    box.textContent = "Ошибка подключения: " + e.message;
+  }
+}
+
+document.getElementById("loadNBA").onclick = loadNBA;
+loadNBA();
+</script>
+
 show();
 </script>
 </body>
