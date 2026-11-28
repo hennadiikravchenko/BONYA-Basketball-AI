@@ -104,7 +104,7 @@ async function loadNBA() {
 
   try {
    const response = await fetch(
-    SUPABASE_URL + "/functions/v1/basketball-data?date=" + document.getElementById("gameDate").value,
+    SUPABASE_URL + "/functions/v1/quick-endpoint?date=" + document.getElementById("gameDate").value,
       {
         headers: {
           apikey: SUPABASE_KEY
