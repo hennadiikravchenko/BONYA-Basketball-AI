@@ -14,9 +14,9 @@
 <section><h2>Автопоиск ТБ / ТМ</h2><p class="muted">Проверка предстоящих матчей с линией, где оба коэффициента от 1,70 до 2,15. Порог: 8 очков.</p><button id="scan">НАЙТИ ВАРИАНТЫ АВТОМАТИЧЕСКИ</button><div id="scanStatus" class="muted">Сначала загрузите календарь.</div><div id="scanResults" class="result"></div></section>
 <section><h2>Автоматический анализ матча</h2><div id="analysis" class="result">Выберите матч из календаря.</div><div id="manualBox" class="manual" hidden><strong>Линия букмекера вручную</strong><p class="muted">Если линия для выбранного матча не найдена, введите её сами.</p><label>Тотал букмекера<input id="manualLine" type="number" min="0.5" step="0.5" placeholder="Например 230.5"></label><button id="manualCalc">СРАВНИТЬ С РАСЧЁТОМ</button><div id="manualError" class="muted"></div></div></section>
 <section><h2>Основные линии ТБ / ТМ</h2><div id="odds">Загрузка...</div></section>
-<section><h2>Доступность расширенной статистики</h2><div class="muted">Очки команд и результаты последних 5 игр: подключены. Статистика игроков, травмы, стартовые составы, темп владений и точность бросков: пока не подключены к источнику данных и НЕ учитываются в прогнозе. Боня не будет выдумывать эти сведения.</div><div id="cacheInfo" class="muted"></div></section>
+<section><h2>Доступность расширенной статистики</h2><div class="muted">Командные очки и результаты за 5, 10 и 20 матчей, домашняя/выездная форма: подключены при наличии истории. Дни отдыха показываются справочно. Статистика игроков, травмы, стартовые составы, темп владений и точность бросков: пока не подключены к источнику данных и НЕ учитываются в прогнозе. Боня не будет выдумывать эти сведения.</div><div id="cacheInfo" class="muted"></div></section>
 <section><h2>История анализов</h2><div id="history"></div><button id="clear">Очистить историю</button></section>
-<small>Экспериментальная модель по последним пяти завершённым играм каждой команды. Дополнительные показатели игроков и травм пока недоступны. Прогноз не гарантирует результат. Модель не оценивает вероятность выигрыша.</small>
+<small>Экспериментальная взвешенная модель по последним 5, 10 и 20 играм, с поправкой на домашние и выездные результаты при достаточной выборке. Дополнительные показатели игроков и травм пока недоступны. Прогноз не гарантирует результат. Модель не оценивает вероятность выигрыша.</small>
 </main>
 <script>
 const BASE="https://gsgjktphlucfcqqubitl.supabase.co/functions/v1/";
@@ -145,6 +145,30 @@ function mainLine(event){
 function resetAnalysis(){analysisNumber++;manualContext=null;$("manualBox").hidden=true;$("manualLine").value="";$("manualError").textContent="";}
 async function load(){scanNumber++;$("scanResults").textContent="";$("scanStatus").textContent="Обновление календаря...";const run=++loadNumber;resetAnalysis();$("load").disabled=true;$("status").textContent="Загружаю матчи...";$("games").replaceChildren();$("odds").textContent="Загрузка коэффициентов...";$("analysis").textContent="Выберите матч.";const previousGames=games,previousOdds=odds;games=[];odds=[];try{const data=await api("quick-endpoint",{date:$("gameDate").value});if(run!==loadNumber)return;games=Array.isArray(data.games)?data.games:[];odds=Array.isArray(data.odds)?data.odds:[];$("status").textContent="Найдено матчей: "+games.length;$("scanStatus").textContent="Можно запустить автоматический поиск.";for(const game of games){const div=document.createElement("div");div.className="game";const p=document.createElement("div");p.textContent=localTime(game.date)+" | "+(game.country||"")+" | "+(game.league||"")+" | "+(game.home_team?.full_name||"")+" — "+(game.visitor_team?.full_name||"")+" | "+(game.status||"");const btn=document.createElement("button");btn.textContent="АНАЛИЗИРОВАТЬ";btn.onclick=()=>analyse(game,btn);div.append(p,btn);$("games").append(div);}if(!games.length)$("games").textContent="Матчей на эту дату нет.";$("odds").replaceChildren();let count=0;for(const event of odds){const row=mainLine(event);if(!row)continue;const div=document.createElement("div");div.className="odd";div.textContent=event.home_team+" — "+event.away_team+" | "+row.bookmaker+" | Линия "+row.point+" | ТБ "+row.over+" / ТМ "+row.under;$("odds").append(div);count++;}if(!count)$("odds").textContent=data.oddsError||"Коэффициенты не найдены.";}catch(e){if(run===loadNumber){games=previousGames;odds=previousOdds;$("status").textContent="Ошибка: "+e.message+(games.length?". Ранее загруженные матчи сохранены в памяти страницы.":"");$("odds").textContent="Новые коэффициенты недоступны.";}}finally{if(run===loadNumber)$("load").disabled=false;}}
 function modelDirection(diff){return diff>=8?"ТБ":diff<=-8?"ТМ":"ПРОПУСТИТЬ";}
+// Experimental weighted model; not backtested and not a win probability.
+function predictExtended(home,away){
+ if(!home?.success||!away?.success||Number(home.count)<5||Number(away.count)<5)throw Error("Недостаточно пяти завершённых матчей у обеих команд");
+ function metric(data,field,venue){
+  const ex=data.extended||{};
+  const layers=[[ex.last5,0.5],[ex.last10,0.3],[ex.last20,0.2]];
+  let total=0,weight=0;
+  for(const [part,w] of layers){const n=Number(part?.[field]);if(Number(part?.count)>=5&&Number.isFinite(n)){total+=n*w;weight+=w;}}
+  if(!weight){const n=Number(data[field]);if(!Number.isFinite(n))throw Error("Нет числовой статистики");return n;}
+  const general=total/weight;
+  const location=ex[venue];const v=Number(location?.[field]);
+  // Small venue adjustment only when at least 5 matches exist in the venue sample.
+  return Number(location?.count)>=5&&Number.isFinite(v)?0.85*general+0.15*v:general;
+ }
+ const hs=metric(home,"averageScored","homeLast10"),ha=metric(home,"averageAllowed","homeLast10");
+ const as=metric(away,"averageScored","awayLast10"),aa=metric(away,"averageAllowed","awayLast10");
+ const homePoints=(hs+aa)/2,awayPoints=(as+ha)/2;
+ const total=homePoints+awayPoints;
+ if(!Number.isFinite(total))throw Error("Не удалось рассчитать тотал");
+ const countH=Number(home.extended?.last20?.count||home.count),countA=Number(away.extended?.last20?.count||away.count);
+ const restH=home.extended?.restDays,restA=away.extended?.restDays;
+ return {total,homePoints,awayPoints,countH,countA,restH,restA};
+}
+
 
 async function scanMatches(){
  const run=++scanNumber;
@@ -176,10 +200,8 @@ async function scanMatches(){
      api("bonya-stats",{team:slug(g.visitor_team.full_name),before})
     ]);
     if(run!==scanNumber)return;
-    if(!h.success||!a.success||Number(h.count)<5||Number(a.count)<5)throw Error("Недостаточно статистики");
-    const nums=[h.averageScored,h.averageAllowed,a.averageScored,a.averageAllowed].map(Number);
-    if(!nums.every(Number.isFinite))throw Error("Нет числовой статистики");
-    const total=(nums[0]+nums[3]+nums[2]+nums[1])/2;
+    const prediction=predictExtended(h,a);
+    const total=prediction.total;
     // Use the first published bookmaker line, not the line closest to our prediction.
     const row=mainLine(findEvent(g));
     if(!row)throw Error("Нет основной линии");
@@ -187,7 +209,7 @@ async function scanMatches(){
     if(decision!=="ПРОПУСТИТЬ"){
      found++;
      const div=document.createElement("div");div.className="odd";
-     div.textContent=`${g.home_team.full_name} — ${g.visitor_team.full_name} | ${localTime(g.date)}\nПрогноз: ${total.toFixed(1)} | ${row.bookmaker}: ${row.point} | Разница: ${diff.toFixed(1)}\nВАРИАНТ: ${decision} | Коэффициент: ${decision==="ТБ"?row.over:row.under}`;
+     div.textContent=`${g.home_team.full_name} — ${g.visitor_team.full_name} | ${localTime(g.date)}\nПрогноз: ${total.toFixed(1)} | ${row.bookmaker}: ${row.point} | Разница: ${diff.toFixed(1)}\nИстория: ${prediction.countH}/${prediction.countA} игр; отдых: ${prediction.restH??"?"}/${prediction.restA??"?"} дн.\nВАРИАНТ: ${decision} | Коэффициент: ${decision==="ТБ"?row.over:row.under}`;
      div.style.whiteSpace="pre-line";$("scanResults").append(div);
     }
    }catch(e){skipped++;}
@@ -200,7 +222,37 @@ async function scanMatches(){
 }
 $("scan").onclick=scanMatches;
 
-async function analyse(game,btn){resetAnalysis();const run=analysisNumber;btn.disabled=true;const title=(game.home_team?.full_name||"Команда 1")+" — "+(game.visitor_team?.full_name||"Команда 2");$("analysis").textContent=title+"\nПолучаю последние пять матчей...";try{const before=game.date||new Date().toISOString();const [home,away]=await Promise.all([api("bonya-stats",{team:slug(game.home_team.full_name),before}),api("bonya-stats",{team:slug(game.visitor_team.full_name),before})]);if(run!==analysisNumber)return;if(!home.success||!away.success)throw Error("Статистика не получена.");const hs=Number(home.averageScored),ha=Number(home.averageAllowed),as=Number(away.averageScored),aa=Number(away.averageAllowed),hc=Number(home.count),ac=Number(away.count);if(hc<5||ac<5||![hs,ha,as,aa].every(Number.isFinite))throw Error("Недостаточно завершённых матчей.");const p1=(hs+aa)/2,p2=(as+ha)/2,total=p1+p2;let message=title+"\n\nПоследние игры: "+hc+" / "+ac+"\nХозяева: набрано "+hs.toFixed(1)+", пропущено "+ha.toFixed(1)+"\nГости: набрано "+as.toFixed(1)+", пропущено "+aa.toFixed(1)+"\n\nРасчётный счёт: "+p1.toFixed(1)+" : "+p2.toFixed(1)+"\nРАСЧЁТНЫЙ ТОТАЛ: "+total.toFixed(1);const row=mainLine(findEvent(game));if(row){const diff=total-row.point,direction=modelDirection(diff);message+="\n\nБукмекер: "+row.bookmaker+"\nЛиния: "+row.point+"\nКоэффициент ТБ: "+row.over+"\nКоэффициент ТМ: "+row.under+"\nРазница: "+diff.toFixed(1)+"\nВАРИАНТ МОДЕЛИ: "+direction;if(direction!=="ПРОПУСТИТЬ")message+="\nКоэффициент варианта: "+(direction==="ТБ"?row.over:row.under);}else{message+="\n\nОсновная букмекерская линия не найдена.\nУкажите линию вручную ниже.";}message+="\n\nУчитываются только командные очки последних 5 матчей. Травмы, составы, статистика игроков и темп не учтены. Модель не оценивает вероятность выигрыша.";manualContext={title,total,base:message};$("manualBox").hidden=false;$("analysis").textContent=message;saveHistory(message);}catch(e){if(run===analysisNumber)$("analysis").textContent=title+"\n\nОшибка статистики: "+e.message+"\nВАРИАНТ МОДЕЛИ: ПРОПУСТИТЬ";}finally{btn.disabled=false;}}
+async function analyse(game,btn){
+ resetAnalysis();const run=analysisNumber;btn.disabled=true;
+ const title=(game.home_team?.full_name||"Команда 1")+" — "+(game.visitor_team?.full_name||"Команда 2");
+ $("analysis").textContent=title+"\nПолучаю статистику команд...";
+ try{
+  const before=game.date||new Date().toISOString();
+  const [home,away]=await Promise.all([
+   api("bonya-stats",{team:slug(game.home_team.full_name),before}),
+   api("bonya-stats",{team:slug(game.visitor_team.full_name),before})
+  ]);
+  if(run!==analysisNumber)return;
+  const p=predictExtended(home,away),total=p.total;
+  let message=title+"\n\nИстория матчей: "+p.countH+" / "+p.countA+
+   "\nРасчётный счёт: "+p.homePoints.toFixed(1)+" : "+p.awayPoints.toFixed(1)+
+   "\nРАСЧЁТНЫЙ ТОТАЛ: "+total.toFixed(1)+
+   "\nОтдых перед матчем (дни): "+(p.restH??"нет данных")+" / "+(p.restA??"нет данных")+
+   "\nФормула: 50% последние 5 игр, 30% последние 10, 20% последние 20 (доступные периоды нормализуются); при ≥5 домашних/выездных играх поправка 15%.";
+  const row=mainLine(findEvent(game));
+  if(row){
+   const diff=total-row.point,direction=modelDirection(diff);
+   message+="\n\nБукмекер: "+row.bookmaker+"\nЛиния: "+row.point+
+    "\nКоэффициент ТБ: "+row.over+"\nКоэффициент ТМ: "+row.under+
+    "\nРазница: "+diff.toFixed(1)+"\nВАРИАНТ МОДЕЛИ: "+direction;
+   if(direction!=="ПРОПУСТИТЬ")message+="\nКоэффициент варианта: "+(direction==="ТБ"?row.over:row.under);
+  }else message+="\n\nОсновная букмекерская линия не найдена.\nУкажите линию вручную ниже.";
+  message+="\n\nОтдых отображается справочно и пока не меняет прогноз. Травмы, составы, игроки и темп не учтены. Формула экспериментальная, не проверена на исторической точности; вероятность выигрыша неизвестна.";
+  manualContext={title,total,base:message};$("manualBox").hidden=false;
+  $("analysis").textContent=message;saveHistory(message);
+ }catch(e){if(run===analysisNumber)$("analysis").textContent=title+"\n\nОшибка статистики: "+e.message+"\nВАРИАНТ МОДЕЛИ: ПРОПУСТИТЬ";}
+ finally{btn.disabled=false;}
+}
 $("manualCalc").onclick=()=>{if(!manualContext)return;const raw=$("manualLine").value.trim();const line=Number(raw);if(!raw||!Number.isFinite(line)||line<=0){$("manualError").textContent="Введите положительную линию букмекера.";return;}$("manualError").textContent="";const {title,total}=manualContext,diff=total-line,direction=modelDirection(diff);const message=title+"\n\nРАСЧЁТНЫЙ ТОТАЛ: "+total.toFixed(1)+"\nЛиния букмекера (введена вручную): "+line+"\nРазница: "+diff.toFixed(1)+"\nВАРИАНТ МОДЕЛИ: "+direction+"\n\nКоэффициенты не указаны. Модель не оценивает вероятность выигрыша.";$("analysis").textContent=message;saveHistory(message);};
 function saveHistory(message){let h=[];try{h=JSON.parse(localStorage.getItem("bonya")||"[]");if(!Array.isArray(h))h=[];}catch{}h.unshift(new Date().toLocaleString()+"\n"+message);try{localStorage.setItem("bonya",JSON.stringify(h.slice(0,100)));}catch{}showHistory();}
 function showHistory(){let h=[];try{h=JSON.parse(localStorage.getItem("bonya")||"[]");if(!Array.isArray(h))h=[];}catch{}$("history").replaceChildren();for(const item of h){const p=document.createElement("p");p.textContent=item;$("history").append(p);}}
