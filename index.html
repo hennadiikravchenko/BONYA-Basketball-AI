@@ -120,7 +120,7 @@ async function loadNBA() {
 
     for (const game of data.games || []) {
       const p = document.createElement("p");
-      p.textContent =
+   p.textContent = (game.date ? new Date(game.date).toLocaleTimeString("ru-RU", {timeZone:"Europe/Zurich", hour:"2-digit", minute:"2-digit"}) : "—") + " | " +   
   game.country + " | " + game.league + " | " +
   game.home_team.full_name + " — " +
   game.visitor_team.full_name + " | " +
