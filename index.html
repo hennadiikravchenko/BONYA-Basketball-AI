@@ -127,7 +127,7 @@ if (oddsBox) {
     const events = Array.isArray(data.odds) ? data.odds : [];
 
     for (const event of events) {
-      const bookmaker = (event.bookmakers || [])
+     const bookmaker = (event.bookmakers || []).find(b => b.markets?.some(m => m.key === "over_under"));
         .find(b => b.key === "parimatch");
 
       const market = bookmaker?.markets?.find(
