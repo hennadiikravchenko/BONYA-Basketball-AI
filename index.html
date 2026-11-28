@@ -11,6 +11,7 @@
 <body><main>
 <h1>🏀 BONYA Basketball AI</h1><p>Матчи, коэффициенты и автоматический анализ</p>
 <section><h2>Календарь матчей</h2><input id="gameDate" type="date"><button id="load">ЗАГРУЗИТЬ МАТЧИ</button><div id="status" class="muted"></div><div id="games"></div></section>
+<section><h2>Автопоиск ТБ / ТМ</h2><p class="muted">Проверка предстоящих матчей с подтверждённой букмекерской линией. Порог: 8 очков.</p><button id="scan">НАЙТИ ВАРИАНТЫ АВТОМАТИЧЕСКИ</button><div id="scanStatus" class="muted">Сначала загрузите календарь.</div><div id="scanResults" class="result"></div></section>
 <section><h2>Автоматический анализ матча</h2><div id="analysis" class="result">Выберите матч из календаря.</div><div id="manualBox" class="manual" hidden><strong>Линия букмекера вручную</strong><p class="muted">Если линия для выбранного матча не найдена, введите её сами.</p><label>Тотал букмекера<input id="manualLine" type="number" min="0.5" step="0.5" placeholder="Например 230.5"></label><button id="manualCalc">СРАВНИТЬ С РАСЧЁТОМ</button><div id="manualError" class="muted"></div></div></section>
 <section><h2>Коэффициенты ТБ / ТМ</h2><div id="odds">Загрузка...</div></section>
 <section><h2>История анализов</h2><div id="history"></div><button id="clear">Очистить историю</button></section>
@@ -20,7 +21,7 @@
 const BASE="https://gsgjktphlucfcqqubitl.supabase.co/functions/v1/";
 const KEY="sb_publishable_kIFZ8j18CUt1MIURPpsfGQ_WJAhfrFS";
 const $=id=>document.getElementById(id);
-let games=[],odds=[],loadNumber=0,analysisNumber=0,manualContext=null;
+let games=[],odds=[],loadNumber=0,analysisNumber=0,scanNumber=0,manualContext=null;
 function norm(s){return String(s||"").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g,"").replace(/[^a-z0-9]/g,"");}
 function slug(s){return String(s||"").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g,"").replace(/[^a-z0-9 ]/g,"").trim().replace(/\s+/g,"-");}
 function localDate(){return new Intl.DateTimeFormat("en-CA",{timeZone:"Europe/Zurich",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date());}
@@ -113,8 +114,57 @@ function lines(event){
  return result;
 }
 function resetAnalysis(){analysisNumber++;manualContext=null;$("manualBox").hidden=true;$("manualLine").value="";$("manualError").textContent="";}
-async function load(){const run=++loadNumber;resetAnalysis();$("load").disabled=true;$("status").textContent="Загружаю матчи...";$("games").replaceChildren();$("odds").textContent="Загрузка коэффициентов...";$("analysis").textContent="Выберите матч.";games=[];odds=[];try{const data=await api("quick-endpoint",{date:$("gameDate").value});if(run!==loadNumber)return;games=Array.isArray(data.games)?data.games:[];odds=Array.isArray(data.odds)?data.odds:[];$("status").textContent="Найдено матчей: "+games.length;for(const game of games){const div=document.createElement("div");div.className="game";const p=document.createElement("div");p.textContent=localTime(game.date)+" | "+(game.country||"")+" | "+(game.league||"")+" | "+(game.home_team?.full_name||"")+" — "+(game.visitor_team?.full_name||"")+" | "+(game.status||"");const btn=document.createElement("button");btn.textContent="АНАЛИЗИРОВАТЬ";btn.onclick=()=>analyse(game,btn);div.append(p,btn);$("games").append(div);}if(!games.length)$("games").textContent="Матчей на эту дату нет.";$("odds").replaceChildren();let count=0;for(const event of odds){const list=lines(event);if(!list.length)continue;const row=list[0];const div=document.createElement("div");div.className="odd";div.textContent=event.home_team+" — "+event.away_team+" | "+row.bookmaker+" | Линия "+row.point+" | ТБ "+row.over+" / ТМ "+row.under;$("odds").append(div);count++;}if(!count)$("odds").textContent=data.oddsError||"Коэффициенты не найдены.";}catch(e){if(run===loadNumber){$("status").textContent="Ошибка: "+e.message;$("odds").textContent="Коэффициенты недоступны.";}}finally{if(run===loadNumber)$("load").disabled=false;}}
+async function load(){scanNumber++;$("scanResults").textContent="";$("scanStatus").textContent="Обновление календаря...";const run=++loadNumber;resetAnalysis();$("load").disabled=true;$("status").textContent="Загружаю матчи...";$("games").replaceChildren();$("odds").textContent="Загрузка коэффициентов...";$("analysis").textContent="Выберите матч.";games=[];odds=[];try{const data=await api("quick-endpoint",{date:$("gameDate").value});if(run!==loadNumber)return;games=Array.isArray(data.games)?data.games:[];odds=Array.isArray(data.odds)?data.odds:[];$("status").textContent="Найдено матчей: "+games.length;$("scanStatus").textContent="Можно запустить автоматический поиск.";for(const game of games){const div=document.createElement("div");div.className="game";const p=document.createElement("div");p.textContent=localTime(game.date)+" | "+(game.country||"")+" | "+(game.league||"")+" | "+(game.home_team?.full_name||"")+" — "+(game.visitor_team?.full_name||"")+" | "+(game.status||"");const btn=document.createElement("button");btn.textContent="АНАЛИЗИРОВАТЬ";btn.onclick=()=>analyse(game,btn);div.append(p,btn);$("games").append(div);}if(!games.length)$("games").textContent="Матчей на эту дату нет.";$("odds").replaceChildren();let count=0;for(const event of odds){const list=lines(event);if(!list.length)continue;const row=list[0];const div=document.createElement("div");div.className="odd";div.textContent=event.home_team+" — "+event.away_team+" | "+row.bookmaker+" | Линия "+row.point+" | ТБ "+row.over+" / ТМ "+row.under;$("odds").append(div);count++;}if(!count)$("odds").textContent=data.oddsError||"Коэффициенты не найдены.";}catch(e){if(run===loadNumber){$("status").textContent="Ошибка: "+e.message;$("odds").textContent="Коэффициенты недоступны.";}}finally{if(run===loadNumber)$("load").disabled=false;}}
 function modelDirection(diff){return diff>=8?"ТБ":diff<=-8?"ТМ":"ПРОПУСТИТЬ";}
+
+async function scanMatches(){
+ const run=++scanNumber;
+ const button=$("scan");button.disabled=true;
+ $("scanResults").textContent="";
+ const now=Date.now();
+ const eligible=games.filter(g=>{
+  const t=Date.parse(g.date||"");
+  return Number.isFinite(t)&&t>now&&!/finished|cancel|postpon|abandon/i.test(String(g.status||""))&&findEvent(g);
+ });
+ // Avoid exhausting the external API quota in one scan.
+ const selected=eligible.slice(0,12);
+ if(!selected.length){$("scanStatus").textContent="Нет предстоящих матчей с подтверждёнными линиями на выбранную дату.";button.disabled=false;return;}
+ let checked=0,found=0,skipped=0;
+ try{
+  for(const g of selected){
+   if(run!==scanNumber)return;
+   $("scanStatus").textContent=`Проверено ${checked} из ${selected.length}. Найдено вариантов: ${found}.`;
+   try{
+    const before=g.date;
+    const [h,a]=await Promise.all([
+     api("bonya-stats",{team:slug(g.home_team.full_name),before}),
+     api("bonya-stats",{team:slug(g.visitor_team.full_name),before})
+    ]);
+    if(run!==scanNumber)return;
+    if(!h.success||!a.success||Number(h.count)<5||Number(a.count)<5)throw Error("Недостаточно статистики");
+    const nums=[h.averageScored,h.averageAllowed,a.averageScored,a.averageAllowed].map(Number);
+    if(!nums.every(Number.isFinite))throw Error("Нет числовой статистики");
+    const total=(nums[0]+nums[3]+nums[2]+nums[1])/2;
+    // Use the first published bookmaker line, not the line closest to our prediction.
+    const available=lines(findEvent(g));
+    if(!available.length)throw Error("Нет линии");
+    const row=available[0],diff=total-row.point,decision=modelDirection(diff);
+    if(decision!=="ПРОПУСТИТЬ"){
+     found++;
+     const div=document.createElement("div");div.className="odd";
+     div.textContent=`${g.home_team.full_name} — ${g.visitor_team.full_name} | ${localTime(g.date)}\nПрогноз: ${total.toFixed(1)} | ${row.bookmaker}: ${row.point} | Разница: ${diff.toFixed(1)}\nВАРИАНТ: ${decision} | Коэффициент: ${decision==="ТБ"?row.over:row.under}`;
+     div.style.whiteSpace="pre-line";$("scanResults").append(div);
+    }
+   }catch(e){skipped++;}
+   checked++;
+  }
+  if(run!==scanNumber)return;
+  $("scanStatus").textContent=`Проверено ${checked} матчей, вариантов с разницей от 8 очков: ${found}. Без достаточных данных: ${skipped}.`+(eligible.length>selected.length?` Проверены первые ${selected.length} из ${eligible.length} доступных матчей.`:"");
+  if(!found)$("scanResults").textContent="Подходящих вариантов пока нет.";
+ }finally{if(run===scanNumber)button.disabled=false;}
+}
+$("scan").onclick=scanMatches;
+
 async function analyse(game,btn){resetAnalysis();const run=analysisNumber;btn.disabled=true;const title=(game.home_team?.full_name||"Команда 1")+" — "+(game.visitor_team?.full_name||"Команда 2");$("analysis").textContent=title+"\nПолучаю последние пять матчей...";try{const before=game.date||new Date().toISOString();const [home,away]=await Promise.all([api("bonya-stats",{team:slug(game.home_team.full_name),before}),api("bonya-stats",{team:slug(game.visitor_team.full_name),before})]);if(run!==analysisNumber)return;if(!home.success||!away.success)throw Error("Статистика не получена.");const hs=Number(home.averageScored),ha=Number(home.averageAllowed),as=Number(away.averageScored),aa=Number(away.averageAllowed),hc=Number(home.count),ac=Number(away.count);if(hc<5||ac<5||![hs,ha,as,aa].every(Number.isFinite))throw Error("Недостаточно завершённых матчей.");const p1=(hs+aa)/2,p2=(as+ha)/2,total=p1+p2;let message=title+"\n\nПоследние игры: "+hc+" / "+ac+"\nХозяева: набрано "+hs.toFixed(1)+", пропущено "+ha.toFixed(1)+"\nГости: набрано "+as.toFixed(1)+", пропущено "+aa.toFixed(1)+"\n\nРасчётный счёт: "+p1.toFixed(1)+" : "+p2.toFixed(1)+"\nРАСЧЁТНЫЙ ТОТАЛ: "+total.toFixed(1);const available=lines(findEvent(game));if(available.length){const row=available.slice().sort((a,b)=>Math.abs(a.point-total)-Math.abs(b.point-total))[0];const diff=total-row.point,direction=modelDirection(diff);message+="\n\nБукмекер: "+row.bookmaker+"\nЛиния: "+row.point+"\nКоэффициент ТБ: "+row.over+"\nКоэффициент ТМ: "+row.under+"\nРазница: "+diff.toFixed(1)+"\nВАРИАНТ МОДЕЛИ: "+direction;if(direction!=="ПРОПУСТИТЬ")message+="\nКоэффициент варианта: "+(direction==="ТБ"?row.over:row.under);}else{message+="\n\nПодходящая букмекерская линия не найдена.\nУкажите линию вручную ниже.";}message+="\n\nМодель не оценивает вероятность выигрыша.";manualContext={title,total,base:message};$("manualBox").hidden=false;$("analysis").textContent=message;saveHistory(message);}catch(e){if(run===analysisNumber)$("analysis").textContent=title+"\n\nОшибка статистики: "+e.message+"\nВАРИАНТ МОДЕЛИ: ПРОПУСТИТЬ";}finally{btn.disabled=false;}}
 $("manualCalc").onclick=()=>{if(!manualContext)return;const raw=$("manualLine").value.trim();const line=Number(raw);if(!raw||!Number.isFinite(line)||line<=0){$("manualError").textContent="Введите положительную линию букмекера.";return;}$("manualError").textContent="";const {title,total}=manualContext,diff=total-line,direction=modelDirection(diff);const message=title+"\n\nРАСЧЁТНЫЙ ТОТАЛ: "+total.toFixed(1)+"\nЛиния букмекера (введена вручную): "+line+"\nРазница: "+diff.toFixed(1)+"\nВАРИАНТ МОДЕЛИ: "+direction+"\n\nКоэффициенты не указаны. Модель не оценивает вероятность выигрыша.";$("analysis").textContent=message;saveHistory(message);};
 function saveHistory(message){let h=[];try{h=JSON.parse(localStorage.getItem("bonya")||"[]");if(!Array.isArray(h))h=[];}catch{}h.unshift(new Date().toLocaleString()+"\n"+message);try{localStorage.setItem("bonya",JSON.stringify(h.slice(0,100)));}catch{}showHistory();}
