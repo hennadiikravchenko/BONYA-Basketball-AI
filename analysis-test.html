@@ -1,0 +1,158 @@
+
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BONYA — Тест статистики</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;padding:20px;background:#080e19;color:white;font-family:Arial}
+main{max-width:750px;margin:auto}
+h1{color:#ffad32}
+section{background:#142033;padding:20px;border-radius:14px;margin:15px 0}
+input,button{width:100%;padding:14px;margin:8px 0;border:0;border-radius:8px;font-size:16px}
+input{background:#24344c;color:white}
+button{background:#ffad32;color:#111;font-weight:bold;cursor:pointer}
+#result{white-space:pre-line;line-height:1.8}
+small{color:#aab8cc}
+</style>
+</head>
+<body>
+<main>
+<h1>🏀 BONYA Basketball AI</h1>
+<p>Тест автоматического анализа команд</p>
+
+<section>
+<h2>Выбери команды</h2>
+<input id="home" value="denver-nuggets"
+placeholder="Первая команда (например denver-nuggets)">
+<input id="away" value="golden-state-warriors"
+placeholder="Вторая команда">
+<input id="line" type="number" step="0.5"
+placeholder="Тотал букмекера, например 230.5">
+<button id="run">ПОЛУЧИТЬ СТАТИСТИКУ И РАССЧИТАТЬ</button>
+<div id="result"></div>
+</section>
+
+<small>
+Расчёт по последним пяти завершённым матчам.
+Это экспериментальная модель, а не гарантия результата.
+</small>
+</main>
+
+<script>
+const BASE =
+ "https://gsgjktphlucfcqqubitl.supabase.co/functions/v1/bonya-stats";
+
+const KEY =
+ "sb_publishable_kIFZ8j18CUt1MIURPpsfGQ_WJAhfrFS";
+
+const el = id => document.getElementById(id);
+
+async function stats(team) {
+ const url = BASE + "?team=" + encodeURIComponent(team);
+
+ const controller = new AbortController();
+ const timeout = setTimeout(() => controller.abort(), 15000);
+
+ try {
+  const response = await fetch(url, {
+   headers: { apikey: KEY },
+   signal: controller.signal
+  });
+
+  const data = await response.json();
+
+  if (!response.ok || !data.success) {
+   throw new Error(data.error || "HTTP " + response.status);
+  }
+
+  return data;
+ } finally {
+  clearTimeout(timeout);
+ }
+}
+
+async function analyse() {
+ const home = el("home").value.trim();
+ const away = el("away").value.trim();
+ const lineText = el("line").value.trim();
+ const box = el("result");
+
+ if (!home || !away) {
+  box.textContent = "Укажи обе команды.";
+  return;
+ }
+
+ if (home.toLowerCase() === away.toLowerCase()) {
+  box.textContent = "Выбери две разные команды.";
+  return;
+ }
+
+ el("run").disabled = true;
+ box.textContent = "Получаю статистику двух команд...";
+
+ try {
+  const [h, a] = await Promise.all([
+   stats(home),
+   stats(away)
+  ]);
+
+  const hs = Number(h.averageScored);
+  const hd = Number(h.averageAllowed);
+  const as = Number(a.averageScored);
+  const ad = Number(a.averageAllowed);
+
+  if ([hs,hd,as,ad].some(x => !Number.isFinite(x))) {
+   throw new Error("Недостаточно статистики для расчёта.");
+  }
+
+  const p1 = (hs + ad) / 2;
+  const p2 = (as + hd) / 2;
+  const total = p1 + p2;
+
+  let message =
+   (h.team || home) + " — " + (a.team || away) +
+   "\n\nПоследние матчи:" +
+   "\n" + (h.team || home) + ": " + (h.count ?? "—") +
+   "\nСредние набранные: " + hs.toFixed(1) +
+   "\nСредние пропущенные: " + hd.toFixed(1) +
+   "\n\n" + (a.team || away) + ": " + (a.count ?? "—") +
+   "\nСредние набранные: " + as.toFixed(1) +
+   "\nСредние пропущенные: " + ad.toFixed(1) +
+   "\n\nРасчётный счёт: " +
+   p1.toFixed(1) + " : " + p2.toFixed(1) +
+   "\nРасчётный тотал: " + total.toFixed(1);
+
+  if (lineText !== "") {
+   const line = Number(lineText);
+   if (!Number.isFinite(line) || line <= 0) {
+    throw new Error("Некорректная линия букмекера.");
+   }
+
+   const diff = total - line;
+   const direction = diff > 0 ? "ТБ" :
+                     diff < 0 ? "ТМ" : "Равный тотал";
+
+   message +=
+    "\nЛиния букмекера: " + line +
+    "\nРазница: " + diff.toFixed(1) +
+    "\nНаправление модели: " + direction;
+  } else {
+   message += "\nЛиния букмекера не указана.";
+  }
+
+  box.textContent = message;
+
+ } catch (error) {
+  box.textContent = "Ошибка: " + error.message;
+ } finally {
+  el("run").disabled = false;
+ }
+}
+
+el("run").addEventListener("click", analyse);
+</script>
+</body>
+</html>
