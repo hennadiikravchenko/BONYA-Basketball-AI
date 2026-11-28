@@ -16,12 +16,24 @@ input{background:#24344c;color:white}
 button{background:#ffad32;color:black;font-weight:bold;cursor:pointer}
 #result{line-height:1.8;color:#68e5a0}
 small{color:#aab8cc}
+.game,.odd{padding:12px 0;border-bottom:1px solid #34445b;line-height:1.6}
+.muted{color:#aab8cc}
 </style>
 </head>
 <body>
 <main>
 <h1>🏀 BONYA Basketball AI</h1>
 <p>Баскетбольная аналитическая система</p>
+
+<section>
+<h2>Календарь баскетбольных матчей</h2>
+<input type="date" id="gameDate">
+<button id="loadNBA">ЗАГРУЗИТЬ МАТЧИ</button>
+<div id="nbaGames"></div>
+<h3>Коэффициенты букмекеров — ТБ / ТМ</h3>
+<div id="oddsGames"></div>
+</section>
+
 <section>
 <h2>Анализ матча</h2>
 <input id="a" placeholder="Команда 1">
@@ -31,80 +43,124 @@ small{color:#aab8cc}
 <input id="bs" type="number" placeholder="Команда 2 — средние набранные очки">
 <input id="bd" type="number" placeholder="Команда 2 — средние пропущенные очки">
 <input id="line" type="number" step="0.5" placeholder="Тотал букмекера">
-<button onclick="analyse()">АНАЛИЗИРОВАТЬ</button>
+<button id="analyseBtn">АНАЛИЗИРОВАТЬ</button>
 <div id="result"></div>
 </section>
+
 <section>
 <h2>История прогнозов</h2>
 <div id="history"></div>
-<button onclick="localStorage.removeItem('bonya');show()">Очистить историю</button>
+<button id="clearHistory">Очистить историю</button>
 </section>
-<small>Экспериментальная статистическая модель. Данные вводятся вручную. Не гарантия результата.</small>
+
+<small>
+Экспериментальная статистическая модель.
+Расчёты не гарантируют результат.
+</small>
 </main>
-<script>
-const el=id=>document.getElementById(id);
-function analyse(){
-let a=el('a').value.trim();
-let b=el('b').value.trim();
-let ids=['as','ad','bs','bd','line'];
-let v=ids.map(id=>Number(el(id).value));
-if(!a||!b||ids.some(id=>!el(id).value)||v.some(n=>!Number.isFinite(n)||n<=0)){
-el('result').textContent='Заполните все поля корректно.';
-return;
-}
-let [as,ad,bs,bd,line]=v;
-let p1=(as+bd)/2;
-let p2=(bs+ad)/2;
-let total=p1+p2;
-let diff=total-line;
-let direction=diff>0?'ТБ':diff<0?'ТМ':'Равный тотал';
-let msg=a+' — '+b+
-'\nПрогноз счёта: '+p1.toFixed(1)+' : '+p2.toFixed(1)+
-'\nРасчётный тотал: '+total.toFixed(1)+
-'\nЛиния: '+line+
-'\nРазница: '+diff.toFixed(1)+
-'\nНаправление модели: '+direction;
-el('result').style.whiteSpace='pre-line';
-el('result').textContent=msg;
-let h=JSON.parse(localStorage.getItem('bonya')||'[]');
-h.unshift(new Date().toLocaleString()+'\n'+msg);
-localStorage.setItem('bonya',JSON.stringify(h.slice(0,100)));
-show();
-}
-function show(){
-el('history').replaceChildren();
-let h=JSON.parse(localStorage.getItem('bonya')||'[]');
-h.forEach(t=>{
-let p=document.createElement('p');
-p.style.whiteSpace='pre-line';
-p.textContent=t;
-el('history').appendChild(p);
-});
-}
-</script>
+
 <script>
 const SUPABASE_URL =
-"https://gsgjktphlucfcqqubitl.supabase.co";
+  "https://gsgjktphlucfcqqubitl.supabase.co";
 
 const SUPABASE_KEY =
-"sb_publishable_kIFZ8j18CUt1MIURPpsfGQ_WJAhfrFS";
+  "sb_publishable_kIFZ8j18CUt1MIURPpsfGQ_WJAhfrFS";
 
-const panel = document.createElement("section");
-panel.innerHTML = `
-<input type="date" id="gameDate">
-<button id="loadNBA">Загрузить матчи</button>
-<div id="nbaGames"></div><h3>Коэффициенты Parimatch — ТБ / ТМ</h3>
-<div id="oddsGames"></div>
-`;
-document.querySelector("main").prepend(panel);
+const el = id => document.getElementById(id);
+
+function analyse() {
+  const a = el("a").value.trim();
+  const b = el("b").value.trim();
+  const ids = ["as","ad","bs","bd","line"];
+  const v = ids.map(id => Number(el(id).value));
+
+  if (
+    !a || !b ||
+    ids.some(id => !el(id).value) ||
+    v.some(n => !Number.isFinite(n) || n <= 0)
+  ) {
+    el("result").textContent = "Заполните все поля корректно.";
+    return;
+  }
+
+  const [as,ad,bs,bd,line] = v;
+  const p1 = (as + bd) / 2;
+  const p2 = (bs + ad) / 2;
+  const total = p1 + p2;
+  const diff = total - line;
+  const direction =
+    diff > 0 ? "ТБ" :
+    diff < 0 ? "ТМ" : "Равный тотал";
+
+  const msg =
+    a + " — " + b +
+    "\nПрогноз счёта: " + p1.toFixed(1) + " : " + p2.toFixed(1) +
+    "\nРасчётный тотал: " + total.toFixed(1) +
+    "\nЛиния: " + line +
+    "\nРазница: " + diff.toFixed(1) +
+    "\nНаправление модели: " + direction;
+
+  el("result").style.whiteSpace = "pre-line";
+  el("result").textContent = msg;
+
+  let h = [];
+  try {
+    h = JSON.parse(localStorage.getItem("bonya") || "[]");
+    if (!Array.isArray(h)) h = [];
+  } catch {
+    h = [];
+  }
+
+  h.unshift(new Date().toLocaleString() + "\n" + msg);
+  localStorage.setItem("bonya", JSON.stringify(h.slice(0,100)));
+  show();
+}
+
+function show() {
+  el("history").replaceChildren();
+
+  let h = [];
+  try {
+    h = JSON.parse(localStorage.getItem("bonya") || "[]");
+    if (!Array.isArray(h)) h = [];
+  } catch {
+    h = [];
+  }
+
+  h.forEach(t => {
+    const p = document.createElement("p");
+    p.style.whiteSpace = "pre-line";
+    p.textContent = t;
+    el("history").appendChild(p);
+  });
+}
+
+function formatTime(value) {
+  if (!value) return "—";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "—";
+
+  return date.toLocaleTimeString("ru-RU", {
+    timeZone: "Europe/Zurich",
+    hour: "2-digit",
+    minute: "2-digit"
+  });
+}
 
 async function loadNBA() {
-  const box = document.getElementById("nbaGames");
+  const box = el("nbaGames");
+  const oddsBox = el("oddsGames");
+
   box.textContent = "Загрузка матчей...";
+  oddsBox.textContent = "Загрузка коэффициентов...";
 
   try {
-   const response = await fetch(
-    SUPABASE_URL + "/functions/v1/quick-endpoint?date=" + document.getElementById("gameDate").value,
+    const date = el("gameDate").value;
+
+    const response = await fetch(
+      SUPABASE_URL +
+      "/functions/v1/quick-endpoint?date=" +
+      encodeURIComponent(date),
       {
         headers: {
           apikey: SUPABASE_KEY
@@ -117,65 +173,127 @@ async function loadNBA() {
     }
 
     const data = await response.json();
-    const oddsBox = document.getElementById("oddsGames");
-if (oddsBox) {
-  oddsBox.replaceChildren();
 
-  if (data.oddsError) {
-    oddsBox.textContent = "Ошибка коэффициентов: " + data.oddsError;
-  } else {
-    const events = Array.isArray(data.odds) ? data.odds : [];
+    if (data.error) {
+      throw new Error(data.error);
+    }
 
-    for (const event of events) {
-     const bookmaker = (event.bookmakers || []).find(b => b.markets?.some(m => m.key === "over_under"));
-        .find(b => b.key === "parimatch");
+    box.replaceChildren();
 
-      const market = bookmaker?.markets?.find(
-        m => m.key === "over_under"
-      );
+    const games = Array.isArray(data.games) ? data.games : [];
 
-      if (!market?.outcomes?.length) continue;
+    for (const game of games) {
+      const item = document.createElement("div");
+      item.className = "game";
 
-      const item = document.createElement("p");
-      const outcomes = market.outcomes.map(o =>
-        `${o.name}: ${o.price}`
-      ).join(" | ");
+      const teams =
+        (game.home_team?.full_name || "Команда 1") +
+        " — " +
+        (game.visitor_team?.full_name || "Команда 2");
 
       item.textContent =
-        `${event.home_team} — ${event.away_team} | ${outcomes}`;
+        formatTime(game.date) +
+        " | " +
+        (game.country || "") +
+        " | " +
+        (game.league || "") +
+        " | " +
+        teams +
+        " | " +
+        (game.status || "");
 
-      oddsBox.appendChild(item);
+      box.appendChild(item);
     }
 
-    if (!oddsBox.children.length) {
-      oddsBox.textContent = "Коэффициенты на выбранную дату не найдены.";
-    }
-  }
-}box.replaceChildren();
-
-    for (const game of data.games || []) {
-      const p = document.createElement("p");
-   p.textContent = (game.date ? new Date(game.date).toLocaleTimeString("ru-RU", {timeZone:"Europe/Zurich", hour:"2-digit", minute:"2-digit"}) : "—") + " | " +   
-  game.country + " | " + game.league + " | " +
-  game.home_team.full_name + " — " +
-  game.visitor_team.full_name + " | " +
-  game.status;
-      box.appendChild(p);
+    if (!games.length) {
+      box.textContent = "На выбранную дату матчи не найдены.";
     }
 
-    if (!data.games?.length) {
-      box.textContent = "На сегодня матчей нет.";
+    oddsBox.replaceChildren();
+
+    if (data.oddsError) {
+      oddsBox.textContent =
+        "Ошибка коэффициентов: " + data.oddsError;
+    } else {
+      const events = Array.isArray(data.odds) ? data.odds : [];
+      let shown = 0;
+
+      for (const event of events) {
+        const bookmaker = (event.bookmakers || []).find(
+          b => (b.markets || []).some(
+            m => m.key === "over_under" &&
+                 Array.isArray(m.outcomes) &&
+                 m.outcomes.length
+          )
+        );
+
+        if (!bookmaker) continue;
+
+        const market = bookmaker.markets.find(
+          m => m.key === "over_under"
+        );
+
+        if (!market) continue;
+
+        const item = document.createElement("div");
+        item.className = "odd";
+
+        const outcomes = market.outcomes.map(o => {
+          const point = o.point != null
+            ? " (" + o.point + ")"
+            : "";
+
+          return (o.name || "Исход") +
+            point + ": " +
+            (o.price ?? "—");
+        }).join(" | ");
+
+        item.textContent =
+          (event.home_team || "Команда 1") +
+          " — " +
+          (event.away_team || "Команда 2") +
+          " | " +
+          (bookmaker.title || bookmaker.key || "Букмекер") +
+          " | " +
+          outcomes;
+
+        oddsBox.appendChild(item);
+        shown++;
+      }
+
+      if (!shown) {
+        oddsBox.textContent =
+          "Коэффициенты на выбранную дату не найдены.";
+      }
     }
+
   } catch (e) {
-    box.textContent = "Ошибка подключения: " + e.message;
+    box.textContent =
+      "Ошибка подключения: " + e.message;
+
+    oddsBox.textContent =
+      "Не удалось загрузить коэффициенты.";
   }
 }
 
-document.getElementById("loadNBA").onclick = loadNBA;
-loadNBA();
+el("gameDate").value =
+  new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Europe/Zurich",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit"
+  }).format(new Date());
 
+el("loadNBA").addEventListener("click", loadNBA);
+el("analyseBtn").addEventListener("click", analyse);
+
+el("clearHistory").addEventListener("click", () => {
+  localStorage.removeItem("bonya");
+  show();
+});
 
 show();
+loadNBA();
 </script>
 </body>
 </html>
