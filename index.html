@@ -93,7 +93,8 @@ const panel = document.createElement("section");
 panel.innerHTML = `
 <input type="date" id="gameDate">
 <button id="loadNBA">Загрузить матчи</button>
-<div id="nbaGames"></div>
+<div id="nbaGames"></div><h3>Коэффициенты Parimatch — ТБ / ТМ</h3>
+<div id="oddsGames"></div>
 `;
 document.querySelector("main").prepend(panel);
 
@@ -116,7 +117,41 @@ async function loadNBA() {
     }
 
     const data = await response.json();
-    box.replaceChildren();
+    const oddsBox = document.getElementById("oddsGames");
+if (oddsBox) {
+  oddsBox.replaceChildren();
+
+  if (data.oddsError) {
+    oddsBox.textContent = "Ошибка коэффициентов: " + data.oddsError;
+  } else {
+    const events = Array.isArray(data.odds) ? data.odds : [];
+
+    for (const event of events) {
+      const bookmaker = (event.bookmakers || [])
+        .find(b => b.key === "parimatch");
+
+      const market = bookmaker?.markets?.find(
+        m => m.key === "over_under"
+      );
+
+      if (!market?.outcomes?.length) continue;
+
+      const item = document.createElement("p");
+      const outcomes = market.outcomes.map(o =>
+        `${o.name}: ${o.price}`
+      ).join(" | ");
+
+      item.textContent =
+        `${event.home_team} — ${event.away_team} | ${outcomes}`;
+
+      oddsBox.appendChild(item);
+    }
+
+    if (!oddsBox.children.length) {
+      oddsBox.textContent = "Коэффициенты на выбранную дату не найдены.";
+    }
+  }
+}box.replaceChildren();
 
     for (const game of data.games || []) {
       const p = document.createElement("p");
