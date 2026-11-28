@@ -30,40 +30,88 @@ async function api(endpoint,params){const controller=new AbortController();const
 // Match only the same two teams and the same real sporting event.
 // Never infer a bookmaker line from a similarly named simulation or a different league.
 const aliases={
- "nyknicks":"newyorkknicks","gswarriors":"goldenstatewarriors",
- "la lakers":"losangeleslakers","lalakers":"losangeleslakers",
- "la clippers":"losangelesclippers","laclippers":"losangelesclippers",
- "brooklynnets":"brooklynnets","bknets":"brooklynnets",
- "okcthunder":"oklahomacitythunder","oklahomathunder":"oklahomacitythunder",
- "sanantoniospurs":"sanantoniospurs","sas spurs":"sanantoniospurs",
- "philadelphia76ers":"philadelphia76ers","philadelphia sixers":"philadelphia76ers",
- "portlandtrailblazers":"portlandtrailblazers","portlandblazers":"portlandtrailblazers"
+ "atlantahawks":"atlantahawks","atlhawks":"atlantahawks",
+ "bostonceltics":"bostonceltics","bosceltics":"bostonceltics",
+ "brooklynnets":"brooklynnets","bknnets":"brooklynnets","bknets":"brooklynnets",
+ "charlottehornets":"charlottehornets","chahornets":"charlottehornets",
+ "chicagobulls":"chicagobulls","chibulls":"chicagobulls",
+ "clevelandcavaliers":"clevelandcavaliers","clecavaliers":"clevelandcavaliers","clecavs":"clevelandcavaliers",
+ "dallasmavericks":"dallasmavericks","dalmavericks":"dallasmavericks","dalmavs":"dallasmavericks",
+ "denvernuggets":"denvernuggets","dennuggets":"denvernuggets",
+ "detroitpistons":"detroitpistons","detpistons":"detroitpistons",
+ "goldenstatewarriors":"goldenstatewarriors","gswarriors":"goldenstatewarriors","gswwarriors":"goldenstatewarriors",
+ "houstonrockets":"houstonrockets","hourockets":"houstonrockets",
+ "indianapacers":"indianapacers","indpacers":"indianapacers",
+ "losangelesclippers":"losangelesclippers","laclippers":"losangelesclippers","lacclippers":"losangelesclippers",
+ "losangeleslakers":"losangeleslakers","lalakers":"losangeleslakers","lallakers":"losangeleslakers",
+ "memphisgrizzlies":"memphisgrizzlies","memgrizzlies":"memphisgrizzlies",
+ "miamiheat":"miamiheat","miaheat":"miamiheat",
+ "milwaukeebucks":"milwaukeebucks","milbucks":"milwaukeebucks",
+ "minnesotatimberwolves":"minnesotatimberwolves","mintimberwolves":"minnesotatimberwolves","minwolves":"minnesotatimberwolves",
+ "neworleanspelicans":"neworleanspelicans","nopelicans":"neworleanspelicans","noppelicans":"neworleanspelicans",
+ "newyorkknicks":"newyorkknicks","nyknicks":"newyorkknicks","nykknicks":"newyorkknicks",
+ "oklahomacitythunder":"oklahomacitythunder","okcthunder":"oklahomacitythunder","oklahomathunder":"oklahomacitythunder",
+ "orlandomagic":"orlandomagic","orlmagic":"orlandomagic",
+ "philadelphia76ers":"philadelphia76ers","phi76ers":"philadelphia76ers","philadelphiasixers":"philadelphia76ers","phisixers":"philadelphia76ers",
+ "phoenixsuns":"phoenixsuns","phxsuns":"phoenixsuns",
+ "portlandtrailblazers":"portlandtrailblazers","portrailblazers":"portlandtrailblazers","portlandblazers":"portlandtrailblazers","porblazers":"portlandtrailblazers",
+ "sacramentokings":"sacramentokings","sackings":"sacramentokings",
+ "sanantoniospurs":"sanantoniospurs","saspurs":"sanantoniospurs",
+ "torontoraptors":"torontoraptors","torraptors":"torontoraptors",
+ "utahjazz":"utahjazz","utajazz":"utahjazz",
+ "washingtonwizards":"washingtonwizards","waswizards":"washingtonwizards","washwizards":"washingtonwizards"
 };
 function canonicalTeam(name){const key=norm(name);return aliases[key]||key;}
-function isSimulation(event){const text=[event.home_team,event.away_team,event.sport_title,event.sport_key,event.league,event.league_name,event.competition,event.title,event.name].filter(Boolean).join(" ").toLowerCase();return /\b(decoy|hawk|axe|harlem|cyber|esport|e-sport|virtual|simulation|simulated|2k\d*|short football)\b|\(\s*(?:decoy|hawk|axe|harlem)\s*\)/i.test(text);}
+function isSimulation(event){
+ const text=[event.home_team,event.away_team,event.sport_title,event.sport_key,event.league,event.league_name,event.competition,event.title,event.name].filter(Boolean).join(" ").toLowerCase();
+ return /\b(decoy|hawk|axe|harlem|cyber|esport|e-sport|virtual|simulation|simulated|fantasy|2k\d*|trickster|order|short football)\b|\([^)]*[a-z][^)]*\)/i.test(text);
+}
 function eventTime(event){for(const value of [event.commence_time,event.start_time,event.start,event.date,event.time]){if(!value)continue;const n=new Date(value).getTime();if(Number.isFinite(n))return n;}return null;}
 function eventLeague(event){return String(event.league||event.league_name||event.competition||event.sport_title||event.sport_key||"").toLowerCase();}
-function leagueCompatible(game,event){const gl=String(game.league||"").toLowerCase(),el=eventLeague(event);if(!el)return true;const isNBA=/\bnba\b/.test(gl)&&!/g[ -]?league/.test(gl);const isWNBA=/\bwnba\b/.test(gl);const isCollege=/ncaa|college/.test(gl);if(isNBA&&(/wnba|ncaa|college|g[ -]?league|e-?basketball|virtual|simulat/.test(el)))return false;if(isWNBA&&(/\bnba\b|ncaa|college|g[ -]?league|virtual|simulat/.test(el))&&!/wnba/.test(el))return false;if(isCollege&&(/\bnba\b|wnba|g[ -]?league|virtual|simulat/.test(el))&&!/ncaa|college/.test(el))return false;return true;}
+function leagueCompatible(game,event){
+ const gl=String(game.league||"").toLowerCase(),el=eventLeague(event);
+ const nba=/\bnba\b/.test(gl)&&!/g[ -]?league/.test(gl);
+ if(nba)return /(?:\bnba\b|basketball_nba)/.test(el)&&!/wnba|ncaa|college|g[ -]?league|e-?basketball|virtual|simulat/.test(el);
+ if(!el)return false;
+ if(/wnba|ncaa|college|g[ -]?league/.test(gl))return gl.includes('wnba')?el.includes('wnba'):/ncaa|college/.test(gl)?/ncaa|college/.test(el):/g[ -]?league/.test(el);
+ return !/nba|wnba|ncaa|college|virtual|simulat/.test(el);
+}
 function findEvent(game){
  const h=canonicalTeam(game.home_team?.full_name),a=canonicalTeam(game.visitor_team?.full_name);
- if(!h||!a)return null;
  const start=new Date(game.date).getTime();
+ if(!h||!a||!Number.isFinite(start))return null;
  const matches=odds.filter(e=>{
   if(isSimulation(e)||!leagueCompatible(game,e))return false;
   if(canonicalTeam(e.home_team)!==h||canonicalTeam(e.away_team)!==a)return false;
   const t=eventTime(e);
-  // No event timestamp: allow only exact team match, never a fuzzy guess.
-  return t===null||!Number.isFinite(start)||Math.abs(t-start)<=3*60*60*1000;
- });
- // Ambiguous entries with different lines are not safe to select automatically.
- const valid=matches.filter(e=>lines(e).length);
- if(!valid.length)return null;
- if(valid.length===1)return valid[0];
- const timed=valid.filter(e=>eventTime(e)!==null&&Number.isFinite(start));
- if(timed.length){timed.sort((x,y)=>Math.abs(eventTime(x)-start)-Math.abs(eventTime(y)-start));const first=Math.abs(eventTime(timed[0])-start);if(timed.length===1||first<Math.abs(eventTime(timed[1])-start))return timed[0];}
- return null;
+  // Never attach a bookmaker line without a confirmed event timestamp.
+  return t!==null&&Math.abs(t-start)<=3*60*60*1000;
+ }).filter(e=>lines(e).length);
+ if(!matches.length)return null;
+ matches.sort((x,y)=>Math.abs(eventTime(x)-start)-Math.abs(eventTime(y)-start));
+ if(matches.length>1&&Math.abs(eventTime(matches[0])-start)===Math.abs(eventTime(matches[1])-start))return null;
+ return matches[0];
 }
-function lines(event){const result=[];for(const b of event?.bookmakers||[]){for(const m of b.markets||[]){if(m.key!=="over_under")continue;const map=new Map();for(const o of m.outcomes||[]){const name=String(o.name||"").toLowerCase();const side=name.includes("over")?"over":name.includes("under")?"under":null;const point=Number(o.point),price=Number(o.price);if(!side||!Number.isFinite(point)||!Number.isFinite(price)||price<=1)continue;const row=map.get(point)||{point,bookmaker:b.title||b.key||"Букмекер"};row[side]=price;map.set(point,row);}for(const row of map.values())if(row.over&&row.under)result.push(row);}}return result;}
+function lines(event){
+ const result=[];
+ for(const b of event?.bookmakers||[]){for(const m of b.markets||[]){
+  if(!["over_under","totals"].includes(String(m.key||"").toLowerCase()))continue;
+  const map=new Map();
+  for(const o of m.outcomes||[]){
+   const name=String(o.name||"").toLowerCase();
+   const side=/\bover\b/.test(name)?"over":/\bunder\b/.test(name)?"under":null;
+   const explicit=o.point==null?NaN:Number(o.point);
+   const found=name.match(/\b(?:over|under)\s+([0-9]+(?:[.,][0-9]+)?)/i);
+   const point=Number.isFinite(explicit)?explicit:found?Number(found[1].replace(",",".")):NaN;
+   const price=Number(o.price);
+   if(!side||!Number.isFinite(point)||point<=0||!Number.isFinite(price)||price<=1)continue;
+   const row=map.get(point)||{point,bookmaker:b.title||b.key||"Букмекер"};
+   row[side]=price;map.set(point,row);
+  }
+  for(const row of map.values())if(row.over&&row.under)result.push(row);
+ }}
+ return result;
+}
 function resetAnalysis(){analysisNumber++;manualContext=null;$("manualBox").hidden=true;$("manualLine").value="";$("manualError").textContent="";}
 async function load(){const run=++loadNumber;resetAnalysis();$("load").disabled=true;$("status").textContent="Загружаю матчи...";$("games").replaceChildren();$("odds").textContent="Загрузка коэффициентов...";$("analysis").textContent="Выберите матч.";games=[];odds=[];try{const data=await api("quick-endpoint",{date:$("gameDate").value});if(run!==loadNumber)return;games=Array.isArray(data.games)?data.games:[];odds=Array.isArray(data.odds)?data.odds:[];$("status").textContent="Найдено матчей: "+games.length;for(const game of games){const div=document.createElement("div");div.className="game";const p=document.createElement("div");p.textContent=localTime(game.date)+" | "+(game.country||"")+" | "+(game.league||"")+" | "+(game.home_team?.full_name||"")+" — "+(game.visitor_team?.full_name||"")+" | "+(game.status||"");const btn=document.createElement("button");btn.textContent="АНАЛИЗИРОВАТЬ";btn.onclick=()=>analyse(game,btn);div.append(p,btn);$("games").append(div);}if(!games.length)$("games").textContent="Матчей на эту дату нет.";$("odds").replaceChildren();let count=0;for(const event of odds){const list=lines(event);if(!list.length)continue;const row=list[0];const div=document.createElement("div");div.className="odd";div.textContent=event.home_team+" — "+event.away_team+" | "+row.bookmaker+" | Линия "+row.point+" | ТБ "+row.over+" / ТМ "+row.under;$("odds").append(div);count++;}if(!count)$("odds").textContent=data.oddsError||"Коэффициенты не найдены.";}catch(e){if(run===loadNumber){$("status").textContent="Ошибка: "+e.message;$("odds").textContent="Коэффициенты недоступны.";}}finally{if(run===loadNumber)$("load").disabled=false;}}
 function modelDirection(diff){return diff>=8?"ТБ":diff<=-8?"ТМ":"ПРОПУСТИТЬ";}
