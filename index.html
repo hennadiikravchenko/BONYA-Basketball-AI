@@ -13,8 +13,9 @@
 <section><h2>Календарь матчей</h2><input id="gameDate" type="date"><button id="load">ЗАГРУЗИТЬ МАТЧИ</button><div id="status" class="muted"></div><div id="games"></div></section>
 <section><h2>Автопоиск ТБ / ТМ</h2><p class="muted">Проверка предстоящих матчей с линией, где оба коэффициента от 1,70 до 2,15. Порог: 8 очков.</p><button id="scan">НАЙТИ ВАРИАНТЫ АВТОМАТИЧЕСКИ</button><div id="scanStatus" class="muted">Сначала загрузите календарь.</div><div id="scanResults" class="result"></div></section>
 <section><h2>Автоматический анализ матча</h2><div id="analysis" class="result">Выберите матч из календаря.</div><div id="manualBox" class="manual" hidden><strong>Линия букмекера вручную</strong><p class="muted">Если линия для выбранного матча не найдена, введите её сами.</p><label>Тотал букмекера<input id="manualLine" type="number" min="0.5" step="0.5" placeholder="Например 230.5"></label><button id="manualCalc">СРАВНИТЬ С РАСЧЁТОМ</button><div id="manualError" class="muted"></div></div></section>
+<section><h2>Игроки — последние завершённые матчи</h2><p class="muted">После анализа матча нажмите кнопку, чтобы отдельно загрузить статистику игроков. Травмы и состав на предстоящую игру не подтверждаются. Данные игроков пока не меняют прогноз.</p><button id="loadPlayers" disabled>ПОКАЗАТЬ СТАТИСТИКУ ИГРОКОВ</button><div id="playersStatus" class="muted">Сначала проанализируйте матч.</div><div id="playersData" class="result"></div></section>
 <section><h2>Основные линии ТБ / ТМ</h2><div id="odds">Загрузка...</div></section>
-<section><h2>Доступность расширенной статистики</h2><div class="muted">Командные очки и результаты за 5, 10 и 20 матчей, домашняя/выездная форма: подключены при наличии истории. Дни отдыха показываются справочно. Статистика игроков, травмы, стартовые составы, темп владений и точность бросков: пока не подключены к источнику данных и НЕ учитываются в прогнозе. Боня не будет выдумывать эти сведения.</div><div id="cacheInfo" class="muted"></div></section>
+<section><h2>Доступность расширенной статистики</h2><div class="muted">Командные очки и результаты за 5, 10 и 20 матчей, домашняя/выездная форма: подключены при наличии истории. Дни отдыха показываются справочно. Статистика игроков загружается отдельно по кнопке, если источник предоставляет данные. Травмы, подтверждённые составы, темп владений и точность бросков не проверяются. Данные игроков НЕ учитываются в прогнозе. Боня не будет выдумывать эти сведения.</div><div id="cacheInfo" class="muted"></div></section>
 <section><h2>История анализов</h2><div id="history"></div><button id="clear">Очистить историю</button></section>
 <small>Экспериментальная взвешенная модель по последним 5, 10 и 20 играм, с поправкой на домашние и выездные результаты при достаточной выборке. Дополнительные показатели игроков и травм пока недоступны. Прогноз не гарантирует результат. Модель не оценивает вероятность выигрыша.</small>
 </main>
@@ -43,7 +44,7 @@ async function api(endpoint,params){
  try{const r=await fetch(BASE+endpoint+"?"+new URLSearchParams(params),{headers:{apikey:KEY},signal:controller.signal});
  const data=await r.json();if(!r.ok||data.error)throw Error(data.error||"HTTP "+r.status);
  // Game/odds data: 15 minutes. Completed-game team stats: 12 hours.
- writeCache(key,data,endpoint==="bonya-stats"?12*3600000:15*60000);cacheStatus();return data;
+ writeCache(key,data,["bonya-stats","bonya-players"].includes(endpoint)?12*3600000:15*60000);cacheStatus();return data;
  }finally{clearTimeout(timeout);}})();
  inFlight.set(key,task);try{return await task;}finally{inFlight.delete(key);}
 }
@@ -142,7 +143,8 @@ function mainLine(event){
   (Math.abs(a.over-1.91)+Math.abs(a.under-1.91))-
   (Math.abs(b.over-1.91)+Math.abs(b.under-1.91)))[0];
 }
-function resetAnalysis(){analysisNumber++;manualContext=null;$("manualBox").hidden=true;$("manualLine").value="";$("manualError").textContent="";}
+let selectedPlayersGame=null,playersRequestNumber=0;
+function resetAnalysis(){analysisNumber++;playersRequestNumber++;selectedPlayersGame=null;$("loadPlayers").disabled=true;$("playersData").textContent="";$("playersStatus").textContent="Сначала проанализируйте матч.";manualContext=null;$("manualBox").hidden=true;$("manualLine").value="";$("manualError").textContent="";}
 async function load(){scanNumber++;$("scanResults").textContent="";$("scanStatus").textContent="Обновление календаря...";const run=++loadNumber;resetAnalysis();$("load").disabled=true;$("status").textContent="Загружаю матчи...";$("games").replaceChildren();$("odds").textContent="Загрузка коэффициентов...";$("analysis").textContent="Выберите матч.";const previousGames=games,previousOdds=odds;games=[];odds=[];try{const data=await api("quick-endpoint",{date:$("gameDate").value});if(run!==loadNumber)return;games=Array.isArray(data.games)?data.games:[];odds=Array.isArray(data.odds)?data.odds:[];$("status").textContent="Найдено матчей: "+games.length;$("scanStatus").textContent="Можно запустить автоматический поиск.";for(const game of games){const div=document.createElement("div");div.className="game";const p=document.createElement("div");p.textContent=localTime(game.date)+" | "+(game.country||"")+" | "+(game.league||"")+" | "+(game.home_team?.full_name||"")+" — "+(game.visitor_team?.full_name||"")+" | "+(game.status||"");const btn=document.createElement("button");btn.textContent="АНАЛИЗИРОВАТЬ";btn.onclick=()=>analyse(game,btn);div.append(p,btn);$("games").append(div);}if(!games.length)$("games").textContent="Матчей на эту дату нет.";$("odds").replaceChildren();let count=0;for(const event of odds){const row=mainLine(event);if(!row)continue;const div=document.createElement("div");div.className="odd";div.textContent=event.home_team+" — "+event.away_team+" | "+row.bookmaker+" | Линия "+row.point+" | ТБ "+row.over+" / ТМ "+row.under;$("odds").append(div);count++;}if(!count)$("odds").textContent=data.oddsError||"Коэффициенты не найдены.";}catch(e){if(run===loadNumber){games=previousGames;odds=previousOdds;$("status").textContent="Ошибка: "+e.message+(games.length?". Ранее загруженные матчи сохранены в памяти страницы.":"");$("odds").textContent="Новые коэффициенты недоступны.";}}finally{if(run===loadNumber)$("load").disabled=false;}}
 function modelDirection(diff){return diff>=8?"ТБ":diff<=-8?"ТМ":"ПРОПУСТИТЬ";}
 // Experimental weighted model; not backtested and not a win probability.
@@ -248,11 +250,32 @@ async function analyse(game,btn){
    if(direction!=="ПРОПУСТИТЬ")message+="\nКоэффициент варианта: "+(direction==="ТБ"?row.over:row.under);
   }else message+="\n\nОсновная букмекерская линия не найдена.\nУкажите линию вручную ниже.";
   message+="\n\nОтдых отображается справочно и пока не меняет прогноз. Травмы, составы, игроки и темп не учтены. Формула экспериментальная, не проверена на исторической точности; вероятность выигрыша неизвестна.";
-  manualContext={title,total,base:message};$("manualBox").hidden=false;
+  manualContext={title,total,base:message};selectedPlayersGame=game;$("loadPlayers").disabled=false;$("playersStatus").textContent="Можно загрузить статистику игроков по отдельному запросу.";$("manualBox").hidden=false;
   $("analysis").textContent=message;saveHistory(message);
  }catch(e){if(run===analysisNumber)$("analysis").textContent=title+"\n\nОшибка статистики: "+e.message+"\nВАРИАНТ МОДЕЛИ: ПРОПУСТИТЬ";}
  finally{btn.disabled=false;}
 }
+function showPlayersSide(label,data){
+ if(!data?.success)return label+"\nДанные недоступны: "+String(data?.error||"источник не ответил");
+ const list=Array.isArray(data.topScorers)?data.topScorers:[];
+ if(!list.length)return label+"\nНет подтверждённых персональных показателей в последних матчах (бокс-скоры: "+Number(data.boxscores||0)+").";
+ return label+" | бокс-скоров: "+Number(data.boxscores||0)+"\n"+list.map(p=>
+  String(p.name||"Игрок")+" — "+Number(p.pointsPerGame||0).toFixed(1)+" очк., "+Number(p.reboundsPerGame||0).toFixed(1)+" подб., "+Number(p.assistsPerGame||0).toFixed(1)+" передач, "+Number(p.minutesPerGame||0).toFixed(1)+" мин. ("+Number(p.games||0)+" игр)"
+ ).join("\n");
+}
+$("loadPlayers").onclick=async()=>{
+ const g=selectedPlayersGame;if(!g)return;
+ const run=++playersRequestNumber;$("loadPlayers").disabled=true;
+ $("playersStatus").textContent="Получаю данные игроков (при отсутствии кэша расходуются запросы SportAPI.ai)...";
+ $("playersData").textContent="";
+ const before=g.date||new Date().toISOString();
+ const safe=async team=>{try{return await api("bonya-players",{team:slug(team),before});}catch(e){return {success:false,error:String(e)};}};
+ const [h,a]=await Promise.all([safe(g.home_team.full_name),safe(g.visitor_team.full_name)]);
+ if(run!==playersRequestNumber)return;
+ $("playersData").textContent=showPlayersSide(g.home_team.full_name,h)+"\n\n"+showPlayersSide(g.visitor_team.full_name,a)+"\n\nЭто статистика прошедших игр, не список травм и не подтверждённый состав на матч.";
+ $("playersStatus").textContent="Загрузка завершена. Показатели игроков пока не меняют расчётный тотал.";
+ $("loadPlayers").disabled=false;
+};
 $("manualCalc").onclick=()=>{if(!manualContext)return;const raw=$("manualLine").value.trim();const line=Number(raw);if(!raw||!Number.isFinite(line)||line<=0){$("manualError").textContent="Введите положительную линию букмекера.";return;}$("manualError").textContent="";const {title,total}=manualContext,diff=total-line,direction=modelDirection(diff);const message=title+"\n\nРАСЧЁТНЫЙ ТОТАЛ: "+total.toFixed(1)+"\nЛиния букмекера (введена вручную): "+line+"\nРазница: "+diff.toFixed(1)+"\nВАРИАНТ МОДЕЛИ: "+direction+"\n\nКоэффициенты не указаны. Модель не оценивает вероятность выигрыша.";$("analysis").textContent=message;saveHistory(message);};
 function saveHistory(message){let h=[];try{h=JSON.parse(localStorage.getItem("bonya")||"[]");if(!Array.isArray(h))h=[];}catch{}h.unshift(new Date().toLocaleString()+"\n"+message);try{localStorage.setItem("bonya",JSON.stringify(h.slice(0,100)));}catch{}showHistory();}
 function showHistory(){let h=[];try{h=JSON.parse(localStorage.getItem("bonya")||"[]");if(!Array.isArray(h))h=[];}catch{}$("history").replaceChildren();for(const item of h){const p=document.createElement("p");p.textContent=item;$("history").append(p);}}
