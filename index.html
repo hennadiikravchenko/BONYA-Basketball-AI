@@ -12,7 +12,7 @@
 <body><main>
 <h1>🏀 BONYA Basketball AI</h1><p>Матчи, коэффициенты и автоматический анализ</p>
 <section><h2>Календарь матчей</h2><input id="gameDate" type="date"><button id="load">ЗАГРУЗИТЬ МАТЧИ</button><div id="status" class="muted"></div><div id="games"></div></section>
-<section><h2>Автопоиск ТБ / ТМ</h2><p class="muted">Просмотр всех предстоящих матчей. Коэффициент выбранного направления 1,50–2,00; порог 5 очков. Топ-10 среди рассчитанных матчей. Сначала поиск по сохранённой статистике без API.</p><button id="scan">НАЙТИ ВАРИАНТЫ АВТОМАТИЧЕСКИ</button><button id="scanFresh">ДОПОЛНИТЬ СТАТИСТИКУ (до 20 запросов)</button><div id="scanStatus" class="muted">Сначала загрузите календарь.</div><div id="scanResults" class="result"></div></section>
+<section><h2>Автопоиск ТБ / ТМ</h2><p class="muted">Для прогнозов до матча выбираются только ещё не начавшиеся игры. Завершение определяется по статусу источника; сохранённый календарь может устареть. Коэффициент выбранного направления 1,50–2,00; порог 5 очков. Топ-10 среди рассчитанных матчей. Сначала сохранённая статистика, затем ограниченная загрузка недостающей.</p><button id="scan">НАЙТИ ВАРИАНТЫ АВТОМАТИЧЕСКИ</button><div id="scanStatus" class="muted">Сначала загрузите календарь.</div><div id="scanResults" class="result"></div></section>
 <section><h2>Автоматический анализ матча</h2><div id="analysis" class="result">Выберите матч из календаря.</div><div id="manualBox" class="manual" hidden><strong>Линия букмекера вручную</strong><p class="muted">Если линия для выбранного матча не найдена, введите её сами.</p><label>Тотал букмекера<input id="manualLine" type="number" min="0.5" step="0.5" placeholder="Например 230.5"></label><button id="manualCalc">СРАВНИТЬ С РАСЧЁТОМ</button><div id="manualError" class="muted"></div></div></section>
 <section><h2>Игроки — последние завершённые матчи</h2><p class="muted">После анализа матча нажмите кнопку, чтобы отдельно загрузить статистику игроков. Травмы и состав на предстоящую игру не подтверждаются. Данные игроков пока не меняют прогноз.</p><button id="loadPlayers" disabled>ПОКАЗАТЬ СТАТИСТИКУ ИГРОКОВ</button><div id="playersStatus" class="muted">Сначала проанализируйте матч.</div><div id="playersData" class="result"></div></section>
 <section><h2>Основные линии ТБ / ТМ</h2><div id="odds">Загрузка...</div></section>
@@ -29,6 +29,17 @@ function norm(s){return String(s||"").toLowerCase().normalize("NFD").replace(/[\
 function slug(s){return String(s||"").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g,"").replace(/[^a-z0-9 ]/g,"").trim().replace(/\s+/g,"-");}
 function localDate(){return new Intl.DateTimeFormat("en-CA",{timeZone:"Europe/Zurich",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date());}
 function localTime(s){const d=new Date(s);return isNaN(d.getTime())?"—":d.toLocaleTimeString("ru-RU",{timeZone:"Europe/Zurich",hour:"2-digit",minute:"2-digit"});}
+function localDateTime(s){const d=new Date(s);return Number.isNaN(d.getTime())?"Дата неизвестна":d.toLocaleString("ru-RU",{timeZone:"Europe/Zurich",day:"2-digit",month:"2-digit",year:"numeric",hour:"2-digit",minute:"2-digit",hour12:false});}
+function isUpcoming(g,now=Date.now()){const t=Date.parse(g?.date||"");return Number.isFinite(t)&&t>now&&!/finished|cancel|postpon|abandon|final|ended|completed/i.test(String(g?.status||""));}
+function isPast(g,now=Date.now()){const t=Date.parse(g?.date||"");return Number.isFinite(t)&&t<=now;}
+function isFinished(g){return /finished|cancel|postpon|abandon|final|ended|completed|\bFT\b|\bAOT\b/i.test(String(g?.status||""));}
+function gamePhase(g,now=Date.now()){
+ if(isFinished(g))return "ЗАВЕРШЁН / ОТМЕНЁН (по данным источника)";
+ if(isUpcoming(g,now))return "ПРЕДСТОЯЩИЙ";
+ if(isPast(g,now))return "НАЧАЛСЯ ИЛИ СТАТУС НЕ ОБНОВЛЁН ("+String(g.status||"неизвестен")+")";
+ return "ДАТА НЕИЗВЕСТНА";
+}
+
 // Cache successful responses locally to protect daily API quotas.
 const CACHE_PREFIX="bonya_cache_v2_";
 const inFlight=new Map();
@@ -160,7 +171,7 @@ async function load(offlineOnly=false){scanNumber++;$("scanResults").textContent
    try{data=await api("quick-endpoint",{date:$("gameDate").value});}
    catch(e){if(quotaError(e.message))lockQuota();if(!saved)throw e;data=saved.data;offline=true;}
  }
-if(run!==loadNumber)return;games=Array.isArray(data.games)?data.games:[];odds=Array.isArray(data.odds)?data.odds:[];$("status").textContent="Найдено матчей: "+games.length+(offline?". ПОКАЗАН СОХРАНЁННЫЙ КАЛЕНДАРЬ (данные могут устареть; коэффициенты перепроверить перед использованием). Обновлено: "+(saved?.savedAt?new Date(saved.savedAt).toLocaleString("ru-RU"):"время неизвестно"):"");$("scanStatus").textContent=offline?"Данные из сохранённого календаря. Линии могут быть устаревшими.":"Можно запустить автоматический поиск.";for(const game of games){const div=document.createElement("div");div.className="game";const p=document.createElement("div");p.textContent=localTime(game.date)+" | "+(game.country||"")+" | "+(game.league||"")+" | "+(game.home_team?.full_name||"")+" — "+(game.visitor_team?.full_name||"")+" | "+(game.status||"");const btn=document.createElement("button");btn.textContent="АНАЛИЗИРОВАТЬ";btn.onclick=()=>analyse(game,btn);div.append(p,btn);$("games").append(div);}if(!games.length)$("games").textContent="Матчей на эту дату нет.";$("odds").replaceChildren();let count=0;for(const event of odds){const row=mainLine(event);if(!row)continue;const div=document.createElement("div");div.className="odd";div.textContent=event.home_team+" — "+event.away_team+" | "+row.bookmaker+" | Линия "+row.point+" | ТБ "+row.over+" / ТМ "+row.under;$("odds").append(div);count++;}if(!count)$("odds").textContent=data.oddsError||"Коэффициенты не найдены.";}catch(e){if(run===loadNumber){games=previousGames;odds=previousOdds;$("status").textContent="Ошибка: "+e.message+(games.length?". Ранее загруженные матчи сохранены в памяти страницы.":"");$("scanStatus").textContent="Календарь недоступен. Автопоиск без данных не работает.";$("odds").textContent="Новые коэффициенты недоступны.";}}finally{if(run===loadNumber)$("load").disabled=false;}}
+if(run!==loadNumber)return;games=Array.isArray(data.games)?data.games:[];odds=Array.isArray(data.odds)?data.odds:[];$("status").textContent="Найдено матчей: "+games.length+(offline?". ПОКАЗАН СОХРАНЁННЫЙ КАЛЕНДАРЬ (данные могут устареть; коэффициенты перепроверить перед использованием). Обновлено: "+(saved?.savedAt?new Date(saved.savedAt).toLocaleString("ru-RU"):"время неизвестно"):"");$("scanStatus").textContent=offline?"Данные из сохранённого календаря. Линии могут быть устаревшими.":"Можно запустить автоматический поиск.";for(const game of games){const div=document.createElement("div");div.className="game";const p=document.createElement("div");p.textContent=localDateTime(game.date)+" | "+(game.country||"")+" | "+(game.league||"")+" | "+(game.home_team?.full_name||"")+" — "+(game.visitor_team?.full_name||"")+" | "+gamePhase(game);const btn=document.createElement("button");btn.textContent=isUpcoming(game)?"АНАЛИЗИРОВАТЬ":"НЕ ДЛЯ ПРОГНОЗА ДО МАТЧА";btn.disabled=!isUpcoming(game);btn.onclick=()=>{if(!isUpcoming(game)){btn.disabled=true;btn.textContent="НЕ ДЛЯ ПРОГНОЗА ДО МАТЧА";return;}analyse(game,btn);};div.append(p,btn);$("games").append(div);}if(!games.length)$("games").textContent="Матчей на эту дату нет.";$("odds").replaceChildren();let count=0;for(const event of odds){const row=mainLine(event);if(!row)continue;const div=document.createElement("div");div.className="odd";div.textContent=event.home_team+" — "+event.away_team+" | "+row.bookmaker+" | Линия "+row.point+" | ТБ "+row.over+" / ТМ "+row.under;$("odds").append(div);count++;}if(!count)$("odds").textContent=data.oddsError||"Коэффициенты не найдены.";}catch(e){if(run===loadNumber){games=previousGames;odds=previousOdds;$("status").textContent="Ошибка: "+e.message+(games.length?". Ранее загруженные матчи сохранены в памяти страницы.":"");$("scanStatus").textContent="Календарь недоступен. Автопоиск без данных не работает.";$("odds").textContent="Новые коэффициенты недоступны.";}}finally{if(run===loadNumber)$("load").disabled=false;}}
 function modelDirection(diff){return diff>=5?"ТБ":diff<=-5?"ТМ":"ПРОПУСТИТЬ";}
 // Experimental weighted model; not backtested and not a win probability.
 function predictExtended(home,away){
@@ -187,10 +198,28 @@ function predictExtended(home,away){
 }
 
 
-const MAX_NEW_STATS_REQUESTS=20;
+const MAX_NEW_STATS_REQUESTS=4;
 const statsCachePrefix=CACHE_PREFIX+"bonya-stats_";
 function validStats(d){return !!d?.success&&Number(d.count)>=5;}
-function statCached(team,before){const d=readCache(cacheKey("bonya-stats",{team:slug(team),before}));return validStats(d)?d:null;}
+function statCached(team,before){
+ const exact=readCache(cacheKey("bonya-stats",{team:slug(team),before}));
+ if(validStats(exact))return exact;
+ // Reuse successful responses for the same team from a nearby match date.
+ // This is historical team form, not a live roster or bookmaker line.
+ try{
+  const target=Date.parse(before),prefix=CACHE_PREFIX+"bonya-stats_";
+  if(!Number.isFinite(target))return null;
+  for(let i=0;i<localStorage.length;i++){
+   const k=localStorage.key(i);if(!k?.startsWith(prefix))continue;
+   const q=new URLSearchParams(k.slice(prefix.length));
+   if(q.get("team")!==slug(team))continue;
+   const t=Date.parse(q.get("before")||"");
+   if(!Number.isFinite(t)||Math.abs(target-t)>48*3600000)continue;
+   const d=readCache(k);if(validStats(d))return d;
+  }
+ }catch{}
+ return null;
+}
 function clearBadStats(team,before){const k=cacheKey("bonya-stats",{team,before});if(!validStats(readCache(k)))try{localStorage.removeItem(k);}catch{}}
 function bestLines(event,total){
  const found=[];
@@ -202,15 +231,12 @@ function bestLines(event,total){
  }
  return found.sort((a,b)=>Math.abs(b.diff)-Math.abs(a.diff)||Math.abs(a.price-1.90)-Math.abs(b.price-1.90));
 }
-async function scanMatches(allowNetwork=false){
+async function scanMatches(allowNetwork=true){
  const run=++scanNumber,button=$("scan");
- button.disabled=true;$("scanFresh").disabled=true;$("scanResults").replaceChildren();
+ button.disabled=true;$("scanResults").replaceChildren();
  const now=Date.now();
- const eligible=games.filter(g=>{
-  const t=Date.parse(g.date||"");
-  return Number.isFinite(t)&&t>now&&!/finished|cancel|postpon|abandon/i.test(String(g.status||""));
- });
- if(!eligible.length){$("scanStatus").textContent="Нет предстоящих матчей на выбранную дату.";button.disabled=false;$("scanFresh").disabled=false;return;}
+ const eligible=games.filter(g=>isUpcoming(g,now));
+ if(!eligible.length){$("scanStatus").textContent="Нет предстоящих матчей на выбранную дату.";button.disabled=false;return;}
  const stats={checked:0,withLine:0,withoutLine:0,calculated:0,errors:0,limited:0};
  const candidates=[],seen=new Set();
  let freshRequests=0,quotaStop=quotaLocked(),consecutiveFailures=0; const memory=new Map();
@@ -228,6 +254,7 @@ async function scanMatches(allowNetwork=false){
  try{
   for(const g of eligible){
    if(run!==scanNumber)return;
+   if(!isUpcoming(g)){stats.checked++;continue;}
    const event=findEvent(g),available=event?lines(event):[];
    if(!available.some(r=>(r.over>=1.50&&r.over<=2.00)||(r.under>=1.50&&r.under<=2.00))){
     stats.withoutLine++;stats.checked++;$("scanStatus").textContent=progress();continue;
@@ -256,7 +283,7 @@ async function scanMatches(allowNetwork=false){
     if(!h||!a)throw Error("Статистика отсутствует в кэше");
     const prediction=predictExtended(h,a),total=prediction.total;
     stats.calculated++;consecutiveFailures=0;
-    for(const x of bestLines(event,total).slice(0,1)){
+    for(const x of bestLines(event,total)){
      const key=[g.id||g.date,name(g),x.decision,x.row.point,x.row.bookmaker].join("|");
      if(seen.has(key))continue;
      seen.add(key);candidates.push({g,prediction,total,...x});
@@ -274,14 +301,14 @@ async function scanMatches(allowNetwork=false){
   if(run!==scanNumber)return;
   if(!candidates.length)$("scanResults").textContent="Нет вариантов среди рассчитанных матчей. Если рассчитано 0, прогнозы недоступны.";
   $("scanStatus").textContent=`Готово. Проверено ${stats.checked}/${eligible.length}; с линией ${stats.withLine}; без линии ${stats.withoutLine}; рассчитано ${stats.calculated}; ошибок статистики ${stats.errors}; пропущено из-за лимита ${stats.limited}; новых запросов ${freshRequests}/${MAX_NEW_STATS_REQUESTS}; вариантов ${candidates.length}; показано ${Math.min(10,candidates.length)}.${quotaStop?" Новые запросы остановлены для защиты лимита.":""}`;
- }finally{if(run===scanNumber){button.disabled=false;$("scanFresh").disabled=false;}}
+ }finally{if(run===scanNumber){button.disabled=false;}}
 }
 
-$("scan").onclick=()=>scanMatches(false);
-$("scanFresh").onclick=()=>scanMatches(true);
+$("scan").onclick=()=>scanMatches(true);
 
 async function analyse(game,btn){
  resetAnalysis();const run=analysisNumber;btn.disabled=true;
+ if(!isUpcoming(game)){$("analysis").textContent="Матч уже начался или не является предстоящим. Анализ для ставок до начала матча недоступен.";return;}
  const title=(game.home_team?.full_name||"Команда 1")+" — "+(game.visitor_team?.full_name||"Команда 2");
  $("analysis").textContent=title+"\nПолучаю статистику команд...";
  try{
