@@ -12,7 +12,7 @@
 <body><main>
 <h1>🏀 BONYA Basketball AI</h1><p>Матчи, коэффициенты и автоматический анализ</p>
 <section><h2>Календарь матчей</h2><input id="gameDate" type="date"><button id="load">ЗАГРУЗИТЬ МАТЧИ</button><div id="status" class="muted"></div><div id="games"></div></section>
-<section><h2>Автопоиск ТБ / ТМ</h2><p class="muted">Для прогнозов до матча выбираются только ещё не начавшиеся игры. Завершение определяется по статусу источника; сохранённый календарь может устареть. Коэффициент выбранного направления 1,50–2,00; порог 5 очков. Топ-10 среди рассчитанных матчей. Сначала сохранённая статистика SportAPI.ai, затем максимум четыре новых запроса за запуск. При первой ошибке новые запросы останавливаются. Нет данных — нет прогноза.</p><button id="scan">НАЙТИ ВАРИАНТЫ АВТОМАТИЧЕСКИ</button><div id="scanStatus" class="muted">Сначала загрузите календарь.</div><div id="scanResults" class="result"></div></section>
+<section><h2>Автопоиск ТБ / ТМ</h2><p class="muted">Для прогнозов до матча выбираются только ещё не начавшиеся игры. Завершение определяется по статусу источника; сохранённый календарь может устареть. Коэффициент выбранного направления 1,50–2,00; порог 5 очков. Один вариант на матч, топ-10 разных матчей. Сначала сохранённая статистика SportAPI.ai, затем максимум четыре новых запроса за запуск. При первой ошибке новые запросы останавливаются. Нет данных — нет прогноза.</p><button id="scan">НАЙТИ ВАРИАНТЫ АВТОМАТИЧЕСКИ</button><div id="scanStatus" class="muted">Сначала загрузите календарь.</div><div id="scanResults" class="result"></div></section>
 <section><h2>Автоматический анализ матча</h2><div id="analysis" class="result">Выберите матч из календаря.</div><div id="manualBox" class="manual" hidden><strong>Линия букмекера вручную</strong><p class="muted">Если линия для выбранного матча не найдена, введите её сами.</p><label>Тотал букмекера<input id="manualLine" type="number" min="0.5" step="0.5" placeholder="Например 230.5"></label><button id="manualCalc">СРАВНИТЬ С РАСЧЁТОМ</button><div id="manualError" class="muted"></div></div></section>
 <section><h2>Игроки — последние завершённые матчи</h2><p class="muted">После анализа матча нажмите кнопку, чтобы отдельно загрузить статистику игроков. Травмы и состав на предстоящую игру не подтверждаются. Данные игроков пока не меняют прогноз.</p><button id="loadPlayers" disabled>ПОКАЗАТЬ СТАТИСТИКУ ИГРОКОВ</button><div id="playersStatus" class="muted">Сначала проанализируйте матч.</div><div id="playersData" class="result"></div></section>
 <section><h2>Основные линии ТБ / ТМ</h2><div id="odds">Загрузка...</div></section>
@@ -246,7 +246,7 @@ async function scanMatches(){
  const status=()=>`Проверено ${counts.checked}/${eligible.length}; с линией ${counts.withLine}; рассчитано ${counts.calculated}; запросов ${fresh}/${MAX_NEW_STATS_REQUESTS}; вариантов ${candidates.length}.`;
  const render=()=>{$("scanResults").replaceChildren();for(const x of [...candidates].sort((a,b)=>Math.abs(b.diff)-Math.abs(a.diff)).slice(0,10)){
   const div=document.createElement("div");div.className="odd";div.style.whiteSpace="pre-line";
-  div.textContent=`${name(x.g)} | ${localTime(x.g.date)}\nПрогноз: ${x.total.toFixed(1)} | ${x.row.bookmaker}: ${x.row.point} | Разница: ${x.diff.toFixed(1)}\nИстория: ${x.prediction.countH}/${x.prediction.countA} игр\nВАРИАНТ: ${x.decision} | Коэффициент: ${x.price}`;$("scanResults").append(div);
+  div.textContent=`${name(x.g)} | ${localDateTime(x.g.date)}\nПрогноз: ${x.total.toFixed(1)} | ${x.row.bookmaker}: ${x.row.point} | Разница: ${x.diff.toFixed(1)}\nИстория: ${x.prediction.countH}/${x.prediction.countA} игр\nВАРИАНТ: ${x.decision} | Коэффициент: ${x.price}`;$("scanResults").append(div);
  }};
  try{
  for(const g of eligible){
@@ -265,7 +265,12 @@ async function scanMatches(){
    if(run!==scanNumber)return;
    if(!h||!a)throw Error("Статистика отсутствует");
    const prediction=predictExtended(h,a),total=prediction.total;counts.calculated++;failures=0;
-   for(const x of bestLines(event,total)){const k=[g.id||g.date,x.decision,x.row.point,x.row.bookmaker].join("|");if(seen.has(k))continue;seen.add(k);candidates.push({g,prediction,total,...x});}
+   // One conservative, near-even bookmaker line per unique game; no duplicate bookmakers/alternate totals.
+   const options=bestLines(event,total).sort((a,b)=>
+    Math.abs(a.price-1.90)-Math.abs(b.price-1.90)||Math.abs(b.diff)-Math.abs(a.diff));
+   const pick=options[0];
+   const gameKey=String(g.id??[g.date,g.league_id,canonicalTeam(g.home_team?.full_name),canonicalTeam(g.visitor_team?.full_name)].join("|"));
+   if(pick&&!seen.has(gameKey)){seen.add(gameKey);candidates.push({g,prediction,total,...pick});}
    render();
   }catch(e){counts.errors++;lastError=String(e?.message||e);if(++failures>=1)stop=true;if(quotaError(e?.message)||/HTTP 429/.test(String(e?.message))){stop=true;}}
   counts.checked++;$("scanStatus").textContent=status();
