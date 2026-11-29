@@ -12,7 +12,7 @@
 <body><main>
 <h1>🏀 BONYA Basketball AI</h1><p>Матчи, коэффициенты и автоматический анализ</p>
 <section><h2>Календарь матчей</h2><input id="gameDate" type="date"><button id="load">ЗАГРУЗИТЬ МАТЧИ</button><div id="status" class="muted"></div><div id="games"></div></section>
-<section><h2>Автопоиск ТБ / ТМ</h2><p class="muted">Анализ всех предстоящих матчей, включая матчи без линии. Коэффициент выбранного направления 1,50–2,00; порог 5 очков. Топ-10 после полного анализа.</p><button id="scan">НАЙТИ ВАРИАНТЫ АВТОМАТИЧЕСКИ</button><div id="scanStatus" class="muted">Сначала загрузите календарь.</div><div id="scanResults" class="result"></div></section>
+<section><h2>Автопоиск ТБ / ТМ</h2><p class="muted">Просмотр всех предстоящих матчей. Коэффициент выбранного направления 1,50–2,00; порог 5 очков. Топ-10 после полного анализа.</p><button id="scan">НАЙТИ ВАРИАНТЫ АВТОМАТИЧЕСКИ</button><div id="scanStatus" class="muted">Сначала загрузите календарь.</div><div id="scanResults" class="result"></div></section>
 <section><h2>Автоматический анализ матча</h2><div id="analysis" class="result">Выберите матч из календаря.</div><div id="manualBox" class="manual" hidden><strong>Линия букмекера вручную</strong><p class="muted">Если линия для выбранного матча не найдена, введите её сами.</p><label>Тотал букмекера<input id="manualLine" type="number" min="0.5" step="0.5" placeholder="Например 230.5"></label><button id="manualCalc">СРАВНИТЬ С РАСЧЁТОМ</button><div id="manualError" class="muted"></div></div></section>
 <section><h2>Игроки — последние завершённые матчи</h2><p class="muted">После анализа матча нажмите кнопку, чтобы отдельно загрузить статистику игроков. Травмы и состав на предстоящую игру не подтверждаются. Данные игроков пока не меняют прогноз.</p><button id="loadPlayers" disabled>ПОКАЗАТЬ СТАТИСТИКУ ИГРОКОВ</button><div id="playersStatus" class="muted">Сначала проанализируйте матч.</div><div id="playersData" class="result"></div></section>
 <section><h2>Основные линии ТБ / ТМ</h2><div id="odds">Загрузка...</div></section>
@@ -151,7 +151,7 @@ function mainLine(event){
 }
 let selectedPlayersGame=null,playersRequestNumber=0;
 function resetAnalysis(){analysisNumber++;playersRequestNumber++;selectedPlayersGame=null;$("loadPlayers").disabled=true;$("playersData").textContent="";$("playersStatus").textContent="Сначала проанализируйте матч.";manualContext=null;$("manualBox").hidden=true;$("manualLine").value="";$("manualError").textContent="";}
-async function load(offlineOnly=false){scanNumber++;$("scan").disabled=false;$("scanResults").textContent="";$("scanStatus").textContent="Обновление календаря...";const run=++loadNumber;resetAnalysis();$("load").disabled=true;$("status").textContent="Загружаю матчи...";$("games").replaceChildren();$("odds").textContent="Загрузка коэффициентов...";$("analysis").textContent="Выберите матч.";const previousGames=games,previousOdds=odds;games=[];odds=[];try{const saved=readSaved(calendarKey());
+async function load(offlineOnly=false){scanNumber++;$("scanResults").textContent="";$("scanStatus").textContent="Обновление календаря...";const run=++loadNumber;resetAnalysis();$("load").disabled=true;$("status").textContent="Загружаю матчи...";$("games").replaceChildren();$("odds").textContent="Загрузка коэффициентов...";$("analysis").textContent="Выберите матч.";const previousGames=games,previousOdds=odds;games=[];odds=[];try{const saved=readSaved(calendarKey());
  let data,offline=false;
  if(offlineOnly||quotaLocked()){
    if(!saved)throw Error(quotaLocked()?"Лимит API-Sports исчерпан. Сохранённого календаря на эту дату нет.":"Сохранённого календаря на эту дату нет. Нажмите «ЗАГРУЗИТЬ МАТЧИ» для одного запроса.");
@@ -189,56 +189,87 @@ function predictExtended(home,away){
 
 async function scanMatches(){
  const run=++scanNumber,button=$("scan");
- button.disabled=true;$("scanResults").textContent="";
+ button.disabled=true;$("scanResults").replaceChildren();
  const now=Date.now();
  const eligible=games.filter(g=>{
   const t=Date.parse(g.date||"");
   return Number.isFinite(t)&&t>now&&!/finished|cancel|postpon|abandon/i.test(String(g.status||""));
  });
  if(!eligible.length){$("scanStatus").textContent="Нет предстоящих матчей на выбранную дату.";button.disabled=false;return;}
- let checked=0,withLine=0,withoutLine=0,errors=0,analysed=0;
- const candidates=[];
+ const stats={checked:0,withLine:0,withoutLine:0,calculated:0,errors:0,belowThreshold:0,priceRejected:0};
+ const candidates=[],diagnostics=[];
+ const name=g=>(g.home_team?.full_name||"?")+" — "+(g.visitor_team?.full_name||"?");
+ const progress=()=>`Просмотрено ${stats.checked}/${eligible.length}; с линией ${stats.withLine}; без линии ${stats.withoutLine}; рассчитано ${stats.calculated}; ошибок статистики ${stats.errors}; вариантов ${candidates.length}.`;
  try{
   for(const g of eligible){
    if(run!==scanNumber)return;
    const event=findEvent(g),row=event?mainLine(event):null;
-   if(row)withLine++;else withoutLine++;
-   if(checked>0){
-    $("scanStatus").textContent=`Пауза API. Просмотрено ${checked}/${eligible.length}; с линией ${withLine}; вариантов ${candidates.length}.`;
+   if(!row){
+    stats.withoutLine++;stats.checked++;
+    diagnostics.push({g,reason:"Нет подтверждённой букмекерской линии для этого матча"});
+    $("scanStatus").textContent=progress();
+    continue;
+   }
+   stats.withLine++;
+   if(stats.withLine>1){
+    $("scanStatus").textContent="Пауза между запросами статистики. "+progress();
     await new Promise(resolve=>setTimeout(resolve,14000));
     if(run!==scanNumber)return;
    }
    try{
-    const before=g.date;
     const [h,a]=await Promise.all([
-     api("bonya-stats",{team:slug(g.home_team.full_name),before}),
-     api("bonya-stats",{team:slug(g.visitor_team.full_name),before})
+     api("bonya-stats",{team:slug(g.home_team?.full_name),before:g.date}),
+     api("bonya-stats",{team:slug(g.visitor_team?.full_name),before:g.date})
     ]);
     if(run!==scanNumber)return;
     const prediction=predictExtended(h,a),total=prediction.total;
-    analysed++;
-    if(row){
+    stats.calculated++;
     const diff=total-row.point,decision=modelDirection(diff);
     const price=decision==="ТБ"?row.over:decision==="ТМ"?row.under:null;
-    if(decision!=="ПРОПУСТИТЬ"&&price>=1.50&&price<=2.00){
+    if(decision==="ПРОПУСТИТЬ"){
+     stats.belowThreshold++;
+     diagnostics.push({g,reason:`Разница ${diff.toFixed(1)} очка: меньше порога 5`,total,row,diff});
+    }else if(!Number.isFinite(price)||price<1.50||price>2.00){
+     stats.priceRejected++;
+     diagnostics.push({g,reason:`Коэффициент ${price??"неизвестен"} вне диапазона 1,50–2,00`,total,row,diff});
+    }else{
      candidates.push({g,row,prediction,total,diff,decision,price});
-    }}
-   }catch(e){errors++;}
-   checked++;
-   $("scanStatus").textContent=`Просмотрено ${checked}/${eligible.length}; с линией ${withLine}; без линии ${withoutLine}; вариантов ${candidates.length}; ошибок статистики ${errors}.`;
+    }
+   }catch(e){
+    if(run!==scanNumber)return;
+    stats.errors++;
+    diagnostics.push({g,reason:"Ошибка статистики: "+String(e?.message||e)});
+   }
+   stats.checked++;
+   $("scanStatus").textContent=progress();
   }
   if(run!==scanNumber)return;
   candidates.sort((a,b)=>Math.abs(b.diff)-Math.abs(a.diff));
   const top=candidates.slice(0,10);
   for(const x of top){
    const div=document.createElement("div");div.className="odd";div.style.whiteSpace="pre-line";
-   div.textContent=`${x.g.home_team.full_name} — ${x.g.visitor_team.full_name} | ${localTime(x.g.date)}\nПрогноз: ${x.total.toFixed(1)} | ${x.row.bookmaker}: ${x.row.point} | Разница: ${x.diff.toFixed(1)}\nИстория: ${x.prediction.countH}/${x.prediction.countA} игр\nВАРИАНТ: ${x.decision} | Коэффициент: ${x.price}`;
+   div.textContent=`${name(x.g)} | ${localTime(x.g.date)}\nПрогноз: ${x.total.toFixed(1)} | ${x.row.bookmaker}: ${x.row.point} | Разница: ${x.diff.toFixed(1)}\nИстория: ${x.prediction.countH}/${x.prediction.countA} игр\nВАРИАНТ: ${x.decision} | Коэффициент: ${x.price}`;
    $("scanResults").append(div);
   }
   if(!top.length)$("scanResults").textContent="Подходящих вариантов не найдено.";
-  $("scanStatus").textContent=`Готово. Календарь: ${games.length}; исключено непредстоящих или некорректных: ${games.length-eligible.length}. Попыток анализа: ${checked} из ${eligible.length}. Успешно рассчитано: ${analysed}. С подтверждённой линией: ${withLine}; без линии: ${withoutLine}; ошибок статистики: ${errors}. Подходящих вариантов: ${candidates.length}; показано: ${top.length}.`;
+  const summary=`Готово. Календарь: ${games.length}; предстоящих: ${eligible.length}. Просмотрено: ${stats.checked}. С линией: ${stats.withLine}; без линии: ${stats.withoutLine}. Успешно рассчитано: ${stats.calculated}; ошибок статистики: ${stats.errors}. Разница меньше 5: ${stats.belowThreshold}; коэффициент вне диапазона: ${stats.priceRejected}. Подходящих вариантов: ${candidates.length}; показано: ${top.length}.`;
+  $("scanStatus").textContent=summary;
+  const details=document.createElement("details");
+  details.style.marginTop="16px";
+  const heading=document.createElement("summary");
+  heading.textContent=`Почему отклонены остальные матчи (${diagnostics.length})`;
+  details.append(heading);
+  for(const d of diagnostics){
+   const div=document.createElement("div");
+   div.className="odd";
+   div.textContent=`${name(d.g)} | ${localTime(d.g.date)} | ${d.reason}`+
+    (d.row?` | Прогноз ${d.total.toFixed(1)}, линия ${d.row.point}`:"");
+   details.append(div);
+  }
+  $("scanResults").append(details);
  }finally{if(run===scanNumber)button.disabled=false;}
 }
+
 $("scan").onclick=scanMatches;
 
 async function analyse(game,btn){
