@@ -187,6 +187,19 @@ function predictExtended(home,away){
 }
 
 
+const MAX_NEW_STATS_REQUESTS=20;
+const statsCachePrefix=CACHE_PREFIX+"bonya-stats_";
+function statCached(team,before){return readCache(cacheKey("bonya-stats",{team:slug(team),before}));}
+function bestLines(event,total){
+ const found=[];
+ for(const row of lines(event)){
+  const diff=total-row.point,decision=modelDirection(diff);
+  if(decision==="ПРОПУСТИТЬ")continue;
+  const price=decision==="ТБ"?row.over:row.under;
+  if(price>=1.50&&price<=2.00)found.push({row,diff,decision,price});
+ }
+ return found.sort((a,b)=>Math.abs(b.diff)-Math.abs(a.diff)||Math.abs(a.price-1.90)-Math.abs(b.price-1.90));
+}
 async function scanMatches(){
  const run=++scanNumber,button=$("scan");
  button.disabled=true;$("scanResults").replaceChildren();
@@ -196,77 +209,64 @@ async function scanMatches(){
   return Number.isFinite(t)&&t>now&&!/finished|cancel|postpon|abandon/i.test(String(g.status||""));
  });
  if(!eligible.length){$("scanStatus").textContent="Нет предстоящих матчей на выбранную дату.";button.disabled=false;return;}
- const stats={checked:0,withLine:0,withoutLine:0,calculated:0,errors:0,belowThreshold:0,priceRejected:0};
- const candidates=[],diagnostics=[];
+ const stats={checked:0,withLine:0,withoutLine:0,calculated:0,errors:0,limited:0};
+ const candidates=[],seen=new Set();
+ let freshRequests=0,quotaStop=quotaLocked();
  const name=g=>(g.home_team?.full_name||"?")+" — "+(g.visitor_team?.full_name||"?");
- const progress=()=>`Просмотрено ${stats.checked}/${eligible.length}; с линией ${stats.withLine}; без линии ${stats.withoutLine}; рассчитано ${stats.calculated}; ошибок статистики ${stats.errors}; вариантов ${candidates.length}.`;
- try{
-  for(const g of eligible){
-   if(run!==scanNumber)return;
-   const event=findEvent(g),row=event?mainLine(event):null;
-   if(!row){
-    stats.withoutLine++;stats.checked++;
-    diagnostics.push({g,reason:"Нет подтверждённой букмекерской линии для этого матча"});
-    $("scanStatus").textContent=progress();
-    continue;
-   }
-   stats.withLine++;
-   if(stats.withLine>1){
-    $("scanStatus").textContent="Пауза между запросами статистики. "+progress();
-    await new Promise(resolve=>setTimeout(resolve,14000));
-    if(run!==scanNumber)return;
-   }
-   try{
-    const [h,a]=await Promise.all([
-     api("bonya-stats",{team:slug(g.home_team?.full_name),before:g.date}),
-     api("bonya-stats",{team:slug(g.visitor_team?.full_name),before:g.date})
-    ]);
-    if(run!==scanNumber)return;
-    const prediction=predictExtended(h,a),total=prediction.total;
-    stats.calculated++;
-    const diff=total-row.point,decision=modelDirection(diff);
-    const price=decision==="ТБ"?row.over:decision==="ТМ"?row.under:null;
-    if(decision==="ПРОПУСТИТЬ"){
-     stats.belowThreshold++;
-     diagnostics.push({g,reason:`Разница ${diff.toFixed(1)} очка: меньше порога 5`,total,row,diff});
-    }else if(!Number.isFinite(price)||price<1.50||price>2.00){
-     stats.priceRejected++;
-     diagnostics.push({g,reason:`Коэффициент ${price??"неизвестен"} вне диапазона 1,50–2,00`,total,row,diff});
-    }else{
-     candidates.push({g,row,prediction,total,diff,decision,price});
-    }
-   }catch(e){
-    if(run!==scanNumber)return;
-    stats.errors++;
-    diagnostics.push({g,reason:"Ошибка статистики: "+String(e?.message||e)});
-   }
-   stats.checked++;
-   $("scanStatus").textContent=progress();
-  }
-  if(run!==scanNumber)return;
-  candidates.sort((a,b)=>Math.abs(b.diff)-Math.abs(a.diff));
-  const top=candidates.slice(0,10);
+ const progress=()=>`Просмотрено ${stats.checked}/${eligible.length}; с линией ${stats.withLine}; рассчитано ${stats.calculated}; новых запросов статистики ${freshRequests}/${MAX_NEW_STATS_REQUESTS}; вариантов ${candidates.length}.`;
+ const render=()=>{
+  const top=[...candidates].sort((a,b)=>Math.abs(b.diff)-Math.abs(a.diff)).slice(0,10);
+  $("scanResults").replaceChildren();
   for(const x of top){
    const div=document.createElement("div");div.className="odd";div.style.whiteSpace="pre-line";
    div.textContent=`${name(x.g)} | ${localTime(x.g.date)}\nПрогноз: ${x.total.toFixed(1)} | ${x.row.bookmaker}: ${x.row.point} | Разница: ${x.diff.toFixed(1)}\nИстория: ${x.prediction.countH}/${x.prediction.countA} игр\nВАРИАНТ: ${x.decision} | Коэффициент: ${x.price}`;
    $("scanResults").append(div);
   }
-  if(!top.length)$("scanResults").textContent="Подходящих вариантов не найдено.";
-  const summary=`Готово. Календарь: ${games.length}; предстоящих: ${eligible.length}. Просмотрено: ${stats.checked}. С линией: ${stats.withLine}; без линии: ${stats.withoutLine}. Успешно рассчитано: ${stats.calculated}; ошибок статистики: ${stats.errors}. Разница меньше 5: ${stats.belowThreshold}; коэффициент вне диапазона: ${stats.priceRejected}. Подходящих вариантов: ${candidates.length}; показано: ${top.length}.`;
-  $("scanStatus").textContent=summary;
-  const details=document.createElement("details");
-  details.style.marginTop="16px";
-  const heading=document.createElement("summary");
-  heading.textContent=`Почему отклонены остальные матчи (${diagnostics.length})`;
-  details.append(heading);
-  for(const d of diagnostics){
-   const div=document.createElement("div");
-   div.className="odd";
-   div.textContent=`${name(d.g)} | ${localTime(d.g.date)} | ${d.reason}`+
-    (d.row?` | Прогноз ${d.total.toFixed(1)}, линия ${d.row.point}`:"");
-   details.append(div);
+ };
+ try{
+  for(const g of eligible){
+   if(run!==scanNumber)return;
+   const event=findEvent(g),available=event?lines(event):[];
+   if(!available.some(r=>(r.over>=1.50&&r.over<=2.00)||(r.under>=1.50&&r.under<=2.00))){
+    stats.withoutLine++;stats.checked++;$("scanStatus").textContent=progress();continue;
+   }
+   stats.withLine++;
+   const before=g.date,teams=[slug(g.home_team?.full_name),slug(g.visitor_team?.full_name)];
+   const missing=[...new Set(teams.filter(t=>!statCached(t,before)))];
+   if(quotaStop||freshRequests+missing.length>MAX_NEW_STATS_REQUESTS){
+    stats.limited++;stats.checked++;$("scanStatus").textContent=progress();continue;
+   }
+   try{
+    // Count only requests not already in the persistent cache.
+    // Fetch sequentially so a quota error stops further requests.
+    for(const team of missing){
+     if(run!==scanNumber)return;
+     freshRequests++;
+     if(freshRequests>1)await new Promise(resolve=>setTimeout(resolve,1200));
+     await api("bonya-stats",{team,before});
+    }
+    if(run!==scanNumber)return;
+    const h=statCached(teams[0],before),a=statCached(teams[1],before);
+    if(!h||!a)throw Error("Статистика отсутствует в кэше");
+    const prediction=predictExtended(h,a),total=prediction.total;
+    stats.calculated++;
+    for(const x of bestLines(event,total)){
+     const key=[g.id||g.date,name(g),x.decision,x.row.point,x.row.bookmaker].join("|");
+     if(seen.has(key))continue;
+     seen.add(key);candidates.push({g,prediction,total,...x});
+    }
+    render(); // Results appear during the scan.
+   }catch(e){
+    stats.errors++;
+    if(quotaError(e?.message)||/HTTP 429/.test(String(e?.message))){
+     quotaStop=true;lockQuota();
+    }
+   }
+   stats.checked++;$("scanStatus").textContent=progress();
   }
-  $("scanResults").append(details);
+  if(run!==scanNumber)return;
+  if(!candidates.length)$("scanResults").textContent="Подходящих вариантов не найдено среди проверенных матчей.";
+  $("scanStatus").textContent=`Готово. Проверено ${stats.checked}/${eligible.length}; с линией ${stats.withLine}; без линии ${stats.withoutLine}; рассчитано ${stats.calculated}; ошибок статистики ${stats.errors}; пропущено из-за лимита ${stats.limited}; новых запросов ${freshRequests}/${MAX_NEW_STATS_REQUESTS}; вариантов ${candidates.length}; показано ${Math.min(10,candidates.length)}.${quotaStop?" API сообщил об ограничении, новые запросы остановлены.":""}`;
  }finally{if(run===scanNumber)button.disabled=false;}
 }
 
