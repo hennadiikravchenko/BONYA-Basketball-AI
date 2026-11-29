@@ -1,3 +1,4 @@
+```
 <!DOCTYPE html>
 <html lang="ru">
 <head>
@@ -11,7 +12,7 @@
 <body><main>
 <h1>🏀 BONYA Basketball AI</h1><p>Матчи, коэффициенты и автоматический анализ</p>
 <section><h2>Календарь матчей</h2><input id="gameDate" type="date"><button id="load">ЗАГРУЗИТЬ МАТЧИ</button><div id="status" class="muted"></div><div id="games"></div></section>
-<section><h2>Автопоиск ТБ / ТМ</h2><p class="muted">Проверка предстоящих матчей с линией, где коэффициент выбранного направления от 1,50 до 2,00. Порог: 5 очков. Топ-10 после полного анализа.</p><button id="scan">НАЙТИ ВАРИАНТЫ АВТОМАТИЧЕСКИ</button><div id="scanStatus" class="muted">Сначала загрузите календарь.</div><div id="scanResults" class="result"></div></section>
+<section><h2>Автопоиск ТБ / ТМ</h2><p class="muted">Просмотр всех предстоящих матчей. Коэффициент выбранного направления 1,50–2,00; порог 5 очков. Топ-10 после полного анализа.</p><button id="scan">НАЙТИ ВАРИАНТЫ АВТОМАТИЧЕСКИ</button><div id="scanStatus" class="muted">Сначала загрузите календарь.</div><div id="scanResults" class="result"></div></section>
 <section><h2>Автоматический анализ матча</h2><div id="analysis" class="result">Выберите матч из календаря.</div><div id="manualBox" class="manual" hidden><strong>Линия букмекера вручную</strong><p class="muted">Если линия для выбранного матча не найдена, введите её сами.</p><label>Тотал букмекера<input id="manualLine" type="number" min="0.5" step="0.5" placeholder="Например 230.5"></label><button id="manualCalc">СРАВНИТЬ С РАСЧЁТОМ</button><div id="manualError" class="muted"></div></div></section>
 <section><h2>Игроки — последние завершённые матчи</h2><p class="muted">После анализа матча нажмите кнопку, чтобы отдельно загрузить статистику игроков. Травмы и состав на предстоящую игру не подтверждаются. Данные игроков пока не меняют прогноз.</p><button id="loadPlayers" disabled>ПОКАЗАТЬ СТАТИСТИКУ ИГРОКОВ</button><div id="playersStatus" class="muted">Сначала проанализируйте матч.</div><div id="playersData" class="result"></div></section>
 <section><h2>Основные линии ТБ / ТМ</h2><div id="odds">Загрузка...</div></section>
@@ -187,48 +188,54 @@ function predictExtended(home,away){
 
 
 async function scanMatches(){
- const run=++scanNumber,button=$("scan");button.disabled=true;$("scanResults").textContent="";
- const now=Date.now(),counts={past:0,noLine:0,errors:0,analyzed:0,noSignal:0},candidates=[];
- for(const g of games){
+ const run=++scanNumber,button=$("scan");
+ button.disabled=true;$("scanResults").textContent="";
+ const now=Date.now();
+ const eligible=games.filter(g=>{
   const t=Date.parse(g.date||"");
-  if(!Number.isFinite(t)||t<=now||/finished|cancel|postpon|abandon/i.test(String(g.status||""))){counts.past++;continue;}
-  const row=mainLine(findEvent(g));
-  if(!row){counts.noLine++;continue;}
-  candidates.push({g,row});
- }
- let checked=0;const results=[];
- const render=()=>{
-  $("scanResults").replaceChildren();
-  for(const x of [...results].sort((a,b)=>b.margin-a.margin).slice(0,10)){
-   const div=document.createElement("div");div.className="odd";div.style.whiteSpace="pre-line";
-   div.textContent=`${x.g.home_team.full_name} — ${x.g.visitor_team.full_name} | ${localTime(x.g.date)}\n${x.g.country||""} | ${x.g.league||""}\nПрогноз: ${x.total.toFixed(1)} | ${x.row.bookmaker}: ${x.row.point} | Разница: ${x.diff.toFixed(1)}\nИстория: ${x.p.countH}/${x.p.countA} игр\n${x.margin>=8?"ОСНОВНОЙ":"ЭКСПЕРИМЕНТАЛЬНЫЙ"} ВАРИАНТ: ${x.direction} | Коэффициент: ${x.price}`;
-   $("scanResults").append(div);
-  }
- };
+  return Number.isFinite(t)&&t>now&&!/finished|cancel|postpon|abandon/i.test(String(g.status||""));
+ });
+ if(!eligible.length){$("scanStatus").textContent="Нет предстоящих матчей на выбранную дату.";button.disabled=false;return;}
+ let checked=0,withLine=0,withoutLine=0,errors=0;
+ const candidates=[];
  try{
-  for(const {g,row} of candidates){
+  for(const g of eligible){
    if(run!==scanNumber)return;
-   if(checked>0){
-    $("scanStatus").textContent=`Анализ ${checked}/${candidates.length}; найдено ${results.length}. Пауза для API...`;
-    await new Promise(resolve=>setTimeout(resolve,14000));if(run!==scanNumber)return;
+   const event=findEvent(g),row=event?mainLine(event):null;
+   if(!row){withoutLine++;checked++;$("scanStatus").textContent=`Просмотрено ${checked}/${eligible.length}; с линией ${withLine}; без линии ${withoutLine}; вариантов ${candidates.length}.`;continue;}
+   withLine++;
+   if(withLine>1){
+    $("scanStatus").textContent=`Пауза API. Просмотрено ${checked}/${eligible.length}; с линией ${withLine}; вариантов ${candidates.length}.`;
+    await new Promise(resolve=>setTimeout(resolve,14000));
+    if(run!==scanNumber)return;
    }
    try{
-    const [h,a]=await Promise.all([api("bonya-stats",{team:slug(g.home_team.full_name),before:g.date}),api("bonya-stats",{team:slug(g.visitor_team.full_name),before:g.date})]);
+    const before=g.date;
+    const [h,a]=await Promise.all([
+     api("bonya-stats",{team:slug(g.home_team.full_name),before}),
+     api("bonya-stats",{team:slug(g.visitor_team.full_name),before})
+    ]);
     if(run!==scanNumber)return;
-    const p=predictExtended(h,a),total=p.total,diff=total-row.point,direction=modelDirection(diff),price=direction==="ТБ"?row.over:row.under;
-    counts.analyzed++;
-    if(direction!=="ПРОПУСТИТЬ"&&price>=1.50&&price<=2.00){results.push({g,row,p,total,diff,direction,price,margin:Math.abs(diff)});render();}
-    else counts.noSignal++;
-   }catch(e){
-    counts.errors++;
-    if(quotaError(e.message)){$("scanStatus").textContent=`Остановлено: лимит API. Проверено ${checked+1}/${candidates.length}; вариантов ${results.length}. ${e.message}`;render();return;}
-   }
+    const prediction=predictExtended(h,a),total=prediction.total;
+    const diff=total-row.point,decision=modelDirection(diff);
+    const price=decision==="ТБ"?row.over:decision==="ТМ"?row.under:null;
+    if(decision!=="ПРОПУСТИТЬ"&&price>=1.50&&price<=2.00){
+     candidates.push({g,row,prediction,total,diff,decision,price});
+    }
+   }catch(e){errors++;}
    checked++;
-   $("scanStatus").textContent=`Просмотрено ${games.length} матчей; анализ ${checked}/${candidates.length}; найдено ${results.length}, показаны лучшие 10.`;
+   $("scanStatus").textContent=`Просмотрено ${checked}/${eligible.length}; с линией ${withLine}; без линии ${withoutLine}; вариантов ${candidates.length}; ошибок статистики ${errors}.`;
   }
   if(run!==scanNumber)return;
-  $("scanStatus").textContent=`Просмотрено ${games.length} матчей. Прошедшие/недоступные: ${counts.past}; без подтверждённой линии: ${counts.noLine}; анализировано: ${counts.analyzed}; ошибки статистики/API: ${counts.errors}; без сигнала: ${counts.noSignal}; найдено: ${results.length}. Показаны лучшие ${Math.min(results.length,10)}.`;
-  if(!results.length)$("scanResults").textContent="Вариантов с подтверждённой линией и разницей от 5 очков не найдено.";
+  candidates.sort((a,b)=>Math.abs(b.diff)-Math.abs(a.diff));
+  const top=candidates.slice(0,10);
+  for(const x of top){
+   const div=document.createElement("div");div.className="odd";div.style.whiteSpace="pre-line";
+   div.textContent=`${x.g.home_team.full_name} — ${x.g.visitor_team.full_name} | ${localTime(x.g.date)}\nПрогноз: ${x.total.toFixed(1)} | ${x.row.bookmaker}: ${x.row.point} | Разница: ${x.diff.toFixed(1)}\nИстория: ${x.prediction.countH}/${x.prediction.countA} игр\nВАРИАНТ: ${x.decision} | Коэффициент: ${x.price}`;
+   $("scanResults").append(div);
+  }
+  if(!top.length)$("scanResults").textContent="Подходящих вариантов не найдено.";
+  $("scanStatus").textContent=`Готово. Просмотрено ${checked} из ${eligible.length} предстоящих матчей. С подтверждённой линией: ${withLine}; без линии: ${withoutLine}; ошибок статистики: ${errors}. Подходящих вариантов: ${candidates.length}; показано: ${top.length}.`;
  }finally{if(run===scanNumber)button.disabled=false;}
 }
 $("scan").onclick=scanMatches;
@@ -291,3 +298,4 @@ function showHistory(){let h=[];try{h=JSON.parse(localStorage.getItem("bonya")||
 $("load").onclick=()=>load(false);$("clear").onclick=()=>{localStorage.removeItem("bonya");showHistory();};$("gameDate").value=localDate();showHistory();cacheStatus();load(true);
 </script>
 </body></html>
+```
